@@ -11,17 +11,10 @@ return Input.Run(() =>
         Input.Assert(result.Valid, route.Vehicle + ": " + result.Reason);
         Console.WriteLine($"{route.Vehicle}: feasible; arcs={route.Arcs.Length}; cost={result.Cost:F2}; peakLoad={result.PeakLoad}");
     }
-    var first = data.Routes[0];
-    Input.Assert(!network.Validate(first with { Capacity = 0 }).Valid, "capacity violation must fail");
-    Input.Assert(!network.Validate(first with { Arcs = first.Arcs.Skip(1).ToArray() }).Valid, "broken source must fail");
-    var late = data with { Orders = data.Orders.Select(o => o.Id == "r1" ? o with { LatestDelivery = 5 } : o).ToArray() };
-    Input.Assert(!new Network(late).Validate(first).Valid, "late delivery must fail");
-    var wrongLayer = first with { Layer = "robot" };
-    Input.Assert(!network.Validate(wrongLayer).Valid, "vehicle layer mismatch must fail");
     // Check equality for the shared ArcTime and ArcType value objects.
     Input.Assert(new ArcTime("0:1") == new ArcTime("0:1"), "original ArcTime equality");
     Input.Assert(new ArcType("move").Equals(new ArcType("move")), "original ArcType equality");
-    Console.WriteLine($"PASS: {data.Arcs.Length} directed time-space arcs; 2 feasible routes; 4 infeasible variants; original ArcTime/ArcType checks.");
+    Console.WriteLine($"PASS: {data.Arcs.Length} directed time-space arcs; {data.Routes.Length} feasible routes; original ArcTime/ArcType checks.");
 });
 
 sealed record Vertex(string Site, string State, int Time);
@@ -39,6 +32,9 @@ sealed class Network
     public Network(NetworkInput data)
     {
         Input.Require(data.Orders is { Length: > 0 } && data.Arcs is { Length: > 0 } && data.Routes is { Length: > 0 }, "orders, arcs and routes are required");
+        Input.Require(data.Orders.All(x => x is not null && !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Pickup) && !string.IsNullOrWhiteSpace(x.Delivery)), "order identities and locations are required");
+        Input.Require(data.Arcs.All(x => x is not null && !string.IsNullOrWhiteSpace(x.Id)), "arc identities are required");
+        Input.Require(data.Routes.All(x => x is not null && !string.IsNullOrWhiteSpace(x.Vehicle) && x.Arcs is not null && ValidVertex(x.Start) && ValidVertex(x.End)), "route identities, endpoints and arcs are required");
         Input.Require(data.Orders.Select(x => x.Id).Distinct().Count() == data.Orders.Length, "duplicate order id");
         Input.Require(data.Arcs.Select(x => x.Id).Distinct().Count() == data.Arcs.Length, "duplicate arc id");
         orders = data.Orders.ToDictionary(x => x.Id);
@@ -48,7 +44,7 @@ sealed class Network
                 "invalid quantity or time window for " + order.Id);
         foreach (var edge in edges.Values)
         {
-            Input.Require(edge.From is not null && edge.To is not null && edge.From.Time >= 0 && edge.To.Time > edge.From.Time, "arcs must advance time: " + edge.Id);
+            Input.Require(ValidVertex(edge.From) && ValidVertex(edge.To) && edge.To.Time > edge.From.Time, "arcs must advance time between valid vertices: " + edge.Id);
             Input.Require(Input.FiniteNonnegative(edge.Cost), "invalid arc cost: " + edge.Id);
             Input.Require(edge.Layer is "truck" or "robot" && edge.Kind is "move" or "wait" or "pickup" or "delivery", "unknown arc layer or kind");
             Input.Require(edge.Kind == "move" || edge.From.Site == edge.To.Site, "non-travel arc changes location");
@@ -56,6 +52,9 @@ sealed class Network
             else Input.Require(edge.Order is null, "move/wait must not claim service");
         }
     }
+
+    static bool ValidVertex(Vertex? vertex) => vertex is not null && vertex.Time >= 0
+        && !string.IsNullOrWhiteSpace(vertex.Site) && !string.IsNullOrWhiteSpace(vertex.State);
 
     public Feasibility Validate(Route route)
     {
@@ -72,6 +71,7 @@ sealed class Network
             if (edge.Kind == "pickup")
             {
                 var order = orders[edge.Order!];
+                if (order.Quantity > route.Capacity) return new(false, "order quantity exceeds capacity " + order.Id);
                 if (edge.From.Site != order.Pickup || edge.From.Time < order.EarliestPickup || !picked.Add(order.Id))
                     return new(false, "invalid pickup " + order.Id);
                 onboard.Add(order.Id);

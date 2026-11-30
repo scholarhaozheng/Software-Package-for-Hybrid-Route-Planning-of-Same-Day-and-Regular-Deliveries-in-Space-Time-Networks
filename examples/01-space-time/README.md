@@ -21,9 +21,16 @@ Expected output includes:
 ```text
 truck1: feasible; arcs=6; cost=9.00; peakLoad=1
 robot1: feasible; arcs=4; cost=3.00; peakLoad=1
-PASS: 10 directed time-space arcs; 2 feasible routes; 4 infeasible variants; original ArcTime/ArcType checks.
+PASS: 10 directed time-space arcs; 2 feasible routes; original ArcTime/ArcType checks.
 ```
 
-The negative variants remove available capacity, break the route source, tighten a
-delivery deadline and change the vehicle layer. The supplied file is synthetic and
-uses integer time units and arbitrary nonnegative costs.
+The [verification script](../verify.ps1) also checks capacity violations, broken
+route sources, late deliveries, layer mismatches, malformed arcs and incomplete
+input. Renamed orders and a single robot route exercise alternative valid inputs.
+The supplied file uses integer time units and arbitrary nonnegative costs.
+
+For another input, pass its path after `--` as described in the [example guide](../README.md).
+Each route provides its vehicle layer, capacity, exact start and end vertices, and
+an ordered list of arc IDs. Orders provide positive quantities and windows satisfying
+`release ≤ earliestPickup ≤ latestDelivery`. Exclusive orders reserve the full
+vehicle capacity and must also fit within it.

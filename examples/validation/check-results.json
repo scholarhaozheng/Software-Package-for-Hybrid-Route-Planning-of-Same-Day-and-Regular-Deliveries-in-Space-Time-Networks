@@ -3,24 +3,342 @@
     "check": "space-time fixture",
     "expectedExit": 0,
     "actualExit": 0,
+    "expectedOutput": [
+      "truck1: feasible; arcs=6; cost=9.00; peakLoad=1",
+      "robot1: feasible; arcs=4; cost=3.00; peakLoad=1",
+      "10 directed time-space arcs; 2 feasible routes"
+    ],
     "passed": true
   },
   {
     "check": "dynamic fixture",
     "expectedExit": 0,
     "actualExit": 0,
+    "expectedOutput": [
+      "At t=3: frozenSteps=2; replanFrom=A@3; onboard=r1",
+      "ACCEPT r2: suffixTravel=4.00; returnTime=10",
+      "REJECT r3:",
+      "2 served orders; 1 accepted updates; 1 rejected updates"
+    ],
     "passed": true
   },
   {
-    "check": "non-advancing arc rejected",
+    "check": "non-advancing arc",
     "expectedExit": 1,
     "actualExit": 1,
+    "expectedOutput": [
+      "arcs must advance time"
+    ],
     "passed": true
   },
   {
-    "check": "duplicate order rejected",
+    "check": "capacity violation",
     "expectedExit": 1,
     "actualExit": 1,
+    "expectedOutput": [
+      "nonpositive capacity"
+    ],
+    "passed": true
+  },
+  {
+    "check": "broken route source",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "endpoint mismatch"
+    ],
+    "passed": true
+  },
+  {
+    "check": "delivery deadline",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "invalid delivery"
+    ],
+    "passed": true
+  },
+  {
+    "check": "early pickup",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "invalid pickup"
+    ],
+    "passed": true
+  },
+  {
+    "check": "wrong vehicle layer",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "layer or endpoint mismatch"
+    ],
+    "passed": true
+  },
+  {
+    "check": "missing route arcs",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "route identities, endpoints and arcs are required"
+    ],
+    "passed": true
+  },
+  {
+    "check": "oversized exclusive order",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "order quantity exceeds capacity"
+    ],
+    "passed": true
+  },
+  {
+    "check": "missing order quantity",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "required properties"
+    ],
+    "passed": true
+  },
+  {
+    "check": "renamed orders",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "2 feasible routes"
+    ],
+    "passed": true
+  },
+  {
+    "check": "single robot route",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "1 feasible routes",
+      "robot1: feasible"
+    ],
+    "passed": true
+  },
+  {
+    "check": "duplicate order",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "duplicate order id"
+    ],
+    "passed": true
+  },
+  {
+    "check": "future order",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "Future order cannot be processed"
+    ],
+    "passed": true
+  },
+  {
+    "check": "one feasible arrival",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "1 accepted updates; 0 rejected updates"
+    ],
+    "passed": true
+  },
+  {
+    "check": "no arrivals",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "1 served orders; 0 accepted updates; 0 rejected updates"
+    ],
+    "passed": true
+  },
+  {
+    "check": "initially empty vehicle",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "replanFrom=D@3; onboard=",
+      "0:3 wait D->D",
+      "ACCEPT r2: suffixTravel=6.00; returnTime=11"
+    ],
+    "passed": true
+  },
+  {
+    "check": "idle vehicle",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "0:3 wait D->D",
+      "0 served orders; 0 accepted updates; 0 rejected updates"
+    ],
+    "passed": true
+  },
+  {
+    "check": "single-site service",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "ACCEPT local: suffixTravel=0.00; returnTime=2",
+      "0:1 pickup D->D local",
+      "1:2 delivery D->D local"
+    ],
+    "passed": true
+  },
+  {
+    "check": "single-site idle vehicle",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "0:3 wait D->D",
+      "0 served orders; 0 accepted updates; 0 rejected updates"
+    ],
+    "passed": true
+  },
+  {
+    "check": "empty links with distinct sites",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "missing direct travel link"
+    ],
+    "passed": true
+  },
+  {
+    "check": "update after return",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "replanFrom=D@10;",
+      "8:10 wait D->D",
+      "1 served orders; 0 accepted updates; 0 rejected updates"
+    ],
+    "passed": true
+  },
+  {
+    "check": "travel in progress",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "frozenSteps=1; replanFrom=A@2; onboard=",
+      "0:2 move D->A"
+    ],
+    "passed": true
+  },
+  {
+    "check": "service in progress",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "frozenSteps=2; replanFrom=A@4; onboard=r1",
+      "2:4 pickup A->A r1"
+    ],
+    "passed": true
+  },
+  {
+    "check": "update at time zero",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "frozenSteps=0; replanFrom=D@0; onboard="
+    ],
+    "passed": true
+  },
+  {
+    "check": "delivery in progress",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "frozenSteps=4; replanFrom=B@8; onboard=",
+      "6:8 delivery B->B r1"
+    ],
+    "passed": true
+  },
+  {
+    "check": "new order exceeds capacity",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "REJECT r2:",
+      "1 served orders; 0 accepted updates; 2 rejected updates"
+    ],
+    "passed": true
+  },
+  {
+    "check": "accepted order exceeds capacity",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "Initial accepted orders are infeasible"
+    ],
+    "passed": true
+  },
+  {
+    "check": "return exceeds horizon",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "Initial accepted orders are infeasible"
+    ],
+    "passed": true
+  },
+  {
+    "check": "zero travel duration",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "invalid directed link"
+    ],
+    "passed": true
+  },
+  {
+    "check": "negative travel cost",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "invalid directed link"
+    ],
+    "passed": true
+  },
+  {
+    "check": "missing travel link",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "missing direct travel link"
+    ],
+    "passed": true
+  },
+  {
+    "check": "negative update time",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "invalid planning horizon/capacity/service time"
+    ],
+    "passed": true
+  },
+  {
+    "check": "zero service time",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "invalid planning horizon/capacity/service time"
+    ],
+    "passed": true
+  },
+  {
+    "check": "oversized travel time",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "Initial accepted orders are infeasible"
+    ],
     "passed": true
   }
 ]

@@ -1,5 +1,5 @@
 {
-  "date": "2026-11-21",
+  "date": "2026-11-28",
   "environment": {
     "os": "Windows 10 x64",
     "dotnetSdk": "10.0.300",
@@ -11,18 +11,45 @@
     "feasibleRoutes": 2,
     "truckCost": 9,
     "robotCost": 3,
-    "rejectedVariants": 4,
-    "originalValueObjects": ["ArcTime", "ArcType"]
+    "originalValueObjects": [
+      "ArcTime",
+      "ArcType"
+    ]
   },
   "dynamicUpdate": {
     "status": "passed",
     "updateTime": 3,
     "frozenSteps": 2,
-    "accepted": ["r2"],
-    "rejected": ["r3"],
+    "accepted": [
+      "r2"
+    ],
+    "rejected": [
+      "r3"
+    ],
     "suffixTravelCost": 4,
     "returnTime": 10
   },
-  "processChecks": {"status": "passed", "count": 4},
-  "paperExperimentsExecuted": false
+  "processChecks": {
+    "status": "passed",
+    "count": 36,
+    "assertions": [
+      "exit code",
+      "expected output"
+    ]
+  },
+  "paperExperimentsExecuted": false,
+  "boundaryChecks": [
+    "renamed orders",
+    "single robot route",
+    "no arrivals",
+    "initially empty vehicle",
+    "idle vehicle",
+    "update after return",
+    "travel in progress",
+    "service in progress",
+    "delivery in progress",
+    "update at time zero",
+    "single-site service",
+    "single-site idle vehicle"
+  ]
 }

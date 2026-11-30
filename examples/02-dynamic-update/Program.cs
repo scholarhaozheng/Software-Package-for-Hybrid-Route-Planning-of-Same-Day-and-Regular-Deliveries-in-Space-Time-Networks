@@ -7,11 +7,16 @@ return Input.Run(() =>
     var planner = new Planner(data);
     var accepted = data.Accepted.ToList();
     var oldPlan = planner.Solve(data.Depot, 0, accepted, [], []) ?? throw new ArgumentException("Initial accepted orders are infeasible.");
-    var frozen = oldPlan.Steps.TakeWhile(x => x.Start < data.Now).ToArray();
-    if (frozen.Length > 0 && frozen[^1].End < data.Now)
-        frozen = frozen.Append(new Step("wait", frozen[^1].To, frozen[^1].To, frozen[^1].End, data.Now)).ToArray();
+    planner.CheckPlan(oldPlan.Steps, accepted);
+    var originalPrefix = oldPlan.Steps.TakeWhile(x => x.Start < data.Now).ToArray();
+    var frozen = originalPrefix;
     string anchorSite = frozen.Length == 0 ? data.Depot : frozen[^1].To;
-    int anchorTime = Math.Max(data.Now, frozen.Length == 0 ? 0 : frozen[^1].End);
+    int anchorTime = frozen.Length == 0 ? 0 : frozen[^1].End;
+    if (anchorTime < data.Now)
+    {
+        frozen = frozen.Append(new Step("wait", anchorSite, anchorSite, anchorTime, data.Now)).ToArray();
+        anchorTime = data.Now;
+    }
     var picked = frozen.Where(x => x.Kind == "pickup").Select(x => x.Order!).ToHashSet();
     var delivered = frozen.Where(x => x.Kind == "delivery").Select(x => x.Order!).ToHashSet();
     var suffix = planner.Solve(anchorSite, anchorTime, accepted, picked, delivered)
@@ -27,7 +32,7 @@ return Input.Run(() =>
         if (candidate is null)
         {
             rejectCount++;
-            Console.WriteLine($"REJECT {incoming.Id}: no feasible suffix within its time window");
+            Console.WriteLine($"REJECT {incoming.Id}: no feasible suffix for the accepted orders and this request");
         }
         else
         {
@@ -43,18 +48,15 @@ return Input.Run(() =>
     Input.Assert(updated.Where(x => x.Kind == "pickup").Select(x => x.Order).ToHashSet().SetEquals(accepted.Select(x => x.Id)), "each accepted order picked once");
     Input.Assert(updated.Where(x => x.Kind == "delivery").Select(x => x.Order).ToHashSet().SetEquals(accepted.Select(x => x.Id)), "each accepted order delivered");
     Input.Assert(updated.Where(x => x.Kind == "pickup").Count() == accepted.Count && updated.Where(x => x.Kind == "delivery").Count() == accepted.Count, "one pickup and delivery per accepted order");
-    Input.Assert(acceptCount == 1 && rejectCount == 1, "synthetic batch should accept r2 and reject r3");
+    Input.Assert(updated.Take(originalPrefix.Length).SequenceEqual(originalPrefix), "started operations must be preserved through completion");
+    Input.Assert(frozen.Length == 0 || frozen[^1].End >= data.Now, "suffix starts after the update time and every committed step");
     foreach (var step in updated)
     {
         ArcType kind = step.Kind;
         ArcTime time = $"{step.Start}:{step.End}";
         Console.WriteLine($"{time} {kind} {step.From}->{step.To} {step.Order ?? ""}".TrimEnd());
     }
-    // t=1 lies inside the planned travel arc [0,2]; commit that whole arc.
-    var inProgress = oldPlan.Steps.TakeWhile(x => x.Start < 1).ToArray();
-    Input.Assert(inProgress[^1].End == 2, "in-progress travel must finish before replanning");
-    Input.Assert(frozen.Take(Math.Min(frozen.Length, oldPlan.Steps.Length)).SequenceEqual(oldPlan.Steps.Take(frozen.Length)), "old plan remains unchanged");
-    Console.WriteLine("PASS: frozen prefix; onboard state; accepted/rejected updates; full service; in-progress commitment.");
+    Console.WriteLine($"PASS: {accepted.Count} served orders; {acceptCount} accepted updates; {rejectCount} rejected updates; frozen prefix and full route validated.");
 });
 
 sealed record Order(string Id, string Pickup, string Delivery, int Release, int LatestDelivery, int Quantity);
@@ -72,21 +74,26 @@ sealed class Planner
     public Planner(DynamicInput data)
     {
         Input.Require(data.Capacity > 0 && data.Now >= 0 && data.Horizon > data.Now && data.ServiceTime > 0, "invalid planning horizon/capacity/service time");
-        Input.Require(data.Links is { Length: > 0 } && data.Accepted is { Length: > 0 } && data.Incoming is { Length: > 0 }, "links/orders are required");
+        Input.Require(data.Links is not null && data.Accepted is not null && data.Incoming is not null, "links and order arrays are required");
+        Input.Require(!string.IsNullOrWhiteSpace(data.Depot), "depot is required");
+        Input.Require(data.Links.All(x => x is not null && !string.IsNullOrWhiteSpace(x.From) && !string.IsNullOrWhiteSpace(x.To)), "link locations are required");
         Input.Require(data.Links.Select(x => (x.From, x.To)).Distinct().Count() == data.Links.Length, "duplicate directed link");
+        var orders = data.Accepted.Concat(data.Incoming).ToArray();
+        Input.Require(orders.All(x => x is not null && !string.IsNullOrWhiteSpace(x.Id)
+            && !string.IsNullOrWhiteSpace(x.Pickup) && !string.IsNullOrWhiteSpace(x.Delivery)), "order identities and locations are required");
+        Input.Require(orders.Select(x => x.Id).Distinct().Count() == orders.Length, "duplicate order id");
         this.data = data;
         links = data.Links.ToDictionary(x => (x.From, x.To));
-        sites = data.Links.SelectMany(x => new[] { x.From, x.To }).ToHashSet();
-        Input.Require(sites.Contains(data.Depot), "depot is absent");
+        sites = data.Links.SelectMany(x => new[] { x.From, x.To })
+            .Concat(orders.SelectMany(x => new[] { x.Pickup, x.Delivery }))
+            .Append(data.Depot).ToHashSet();
         foreach (var link in data.Links)
             Input.Require(link.Duration > 0 && Input.FiniteNonnegative(link.Cost) && link.From != link.To, "invalid directed link");
         // Require a direct travel link between each pair of distinct locations.
         foreach (var a in sites) foreach (var b in sites)
             Input.Require(a == b || links.ContainsKey((a, b)), "missing direct travel link " + a + "->" + b);
-        var orders = data.Accepted.Concat(data.Incoming).ToArray();
-        Input.Require(orders.Select(x => x.Id).Distinct().Count() == orders.Length, "duplicate order id");
         foreach (var order in orders)
-            Input.Require(order.Quantity > 0 && order.Release >= 0 && order.LatestDelivery >= order.Release && sites.Contains(order.Pickup) && sites.Contains(order.Delivery), "invalid order " + order.Id);
+            Input.Require(order.Quantity > 0 && order.Release >= 0 && order.LatestDelivery >= order.Release, "invalid order " + order.Id);
     }
 
     public Plan? Solve(string start, int time, IReadOnlyList<Order> orders, HashSet<string> picked, HashSet<string> delivered)
@@ -100,7 +107,7 @@ sealed class Planner
             if (hasDelivered.Count == orders.Count)
             {
                 var (duration, travelCost) = Travel(site, data.Depot);
-                if (at + duration > data.Horizon) return;
+                if (duration > data.Horizon - at) return;
                 var endPath = new List<Step>(path);
                 if (duration > 0) endPath.Add(new("move", site, data.Depot, at, at + duration));
                 var plan = new Plan(endPath.ToArray(), cost + travelCost, at + duration);
@@ -112,11 +119,13 @@ sealed class Planner
             {
                 if (hasDelivered.Contains(order.Id)) continue;
                 bool pickup = !hasPicked.Contains(order.Id);
-                if (pickup && load + order.Quantity > data.Capacity) continue;
+                if (pickup && order.Quantity > data.Capacity - load) continue;
                 string nextSite = pickup ? order.Pickup : order.Delivery;
                 var (duration, travelCost) = Travel(site, nextSite);
+                if (duration > data.Horizon - at) continue;
                 int arrive = at + duration;
                 int begin = pickup ? Math.Max(arrive, order.Release) : arrive;
+                if (begin > data.Horizon || data.ServiceTime > data.Horizon - begin) continue;
                 int end = begin + data.ServiceTime;
                 if (end > order.LatestDelivery || end > data.Horizon) continue;
                 var nextPath = new List<Step>(path);
@@ -146,6 +155,7 @@ sealed class Planner
                 Input.Assert(links[(step.From, step.To)].Duration == step.End - step.Start, "travel duration");
             else
             {
+                Input.Assert(step.Kind is "wait" or "pickup" or "delivery", "known step kind");
                 Input.Assert(step.From == step.To, "service/wait location");
                 if (step.Kind is "pickup" or "delivery")
                 {

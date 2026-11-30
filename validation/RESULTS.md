@@ -1,6 +1,6 @@
 # Validation results
 
-Test date: **2026-11-21**.
+Test date: **2026-11-28**.
 
 | Test | Result |
 | --- | --- |
@@ -11,6 +11,8 @@ Test date: **2026-11-21**.
 | Dynamic order example | Passed; `r2` accepted, `r3` rejected, return at time 10 |
 | Non-advancing arc input | Rejected with exit code 1 |
 | Duplicate order input | Rejected with exit code 1 |
+| Custom inputs and commitment boundaries | Passed; empty batches, renamed orders, single-site service, idle vehicles, and updates during travel or service |
+| Example process checks | 36 passed; exit codes and expected output checked |
 
 Both valid cases exit with code 0. Console output and process results are available in the [example test records](../examples/validation/RESULTS.md).
 

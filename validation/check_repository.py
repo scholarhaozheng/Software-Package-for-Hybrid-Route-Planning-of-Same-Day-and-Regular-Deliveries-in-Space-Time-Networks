@@ -55,6 +55,9 @@ class HtmlLinks(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         self.urls.extend(value for name, value in attrs if name in {"href", "src"} and value)
+        for name, value in attrs:
+            if name == "srcset" and value:
+                self.urls.extend(candidate.strip().split()[0] for candidate in value.split(",") if candidate.strip())
 
 
 def markdown_anchors(path):

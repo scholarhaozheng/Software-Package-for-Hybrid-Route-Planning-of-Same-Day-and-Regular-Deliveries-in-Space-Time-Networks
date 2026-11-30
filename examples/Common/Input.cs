@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 
 namespace HybridExamples;
 
@@ -13,6 +14,7 @@ public static class Input
         return JsonSerializer.Deserialize<T>(File.ReadAllText(path), new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true,
+            RespectRequiredConstructorParameters = true,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
         }) ?? throw new ArgumentException("Input is empty.");
     }
@@ -31,6 +33,7 @@ public static class Input
 
     public static int Run(Action action)
     {
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         try { action(); return 0; }
         catch (Exception ex) when (ex.GetType().FullName != "Gurobi.GRBException")
         { Console.Error.WriteLine("ERROR: " + ex.Message); return 1; }

@@ -19,12 +19,22 @@ All projects target `net10.0`; no NuGet packages are required. The common projec
 Records define locations and service events.
 
 Each project copies `input.json` to the build output. To use another file, pass its
-path after `--` when invoking `dotnet run`. Assertions check the expected case
-results, so replacement inputs must satisfy those checks. Invalid inputs and failed
-assertions produce a nonzero exit code.
+path after `--` when invoking `dotnet run`:
+
+```powershell
+dotnet run --project examples/01-space-time/SpaceTime.csproj -- path/to/network.json
+dotnet run --project examples/02-dynamic-update/DynamicUpdate.csproj -- path/to/orders.json
+```
+
+The programs validate the supplied instance and report its actual route counts and
+admission decisions. Order IDs, route counts and accepted/rejected counts may vary.
+All constructor fields are required; unknown JSON fields, invalid inputs and failed
+route checks produce exit code 1. Successful runs produce exit code 0.
 
 The dynamic scheduler enumerates feasible suffixes for the small input case.
 The [paper map](../docs/PAPER_MAP.md) links these concepts to the paper's methods.
 
 See [validation results](validation/RESULTS.md) for the environment and measured
-outputs, and [verify.ps1](verify.ps1) for the fixture and invalid-input checks.
+outputs, and [verify.ps1](verify.ps1) for the fixture, boundary and invalid-input
+checks. The verification script leaves recorded results unchanged unless invoked
+with `-WriteResults`; its temporary JSON files go to the ignored `artifacts/` directory.

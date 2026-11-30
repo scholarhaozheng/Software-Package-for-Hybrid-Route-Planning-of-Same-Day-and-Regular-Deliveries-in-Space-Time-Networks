@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Hao Zheng · Han Zheng · George Giannopoulos</strong><br>
-  <a href="https://doi.org/10.1177/03611981261468762">Paper</a> ·
+  <a href="#citation">Publication</a> ·
   <a href="READING_GUIDE.md">Reading guide</a> ·
   <a href="pseudocode/README.md">Pseudocode</a> ·
   <a href="#run-the-examples">Run examples</a>
@@ -61,7 +61,7 @@ The experiments use a **5,000-node road network**, one distribution center and t
 
 Scenario 1 serves all 350 orders and has the lowest AC among the mixed-demand scenarios. Its AC is about 40% below the instant-only Scenario 4; the two scenarios differ in both demand mix and ADR fleet size.
 
-The computational study considers 30 dynamic cases, with one to 30 new instant orders per decision epoch. The paper reports objective values within 5% of the Gurobi full-model results, with shorter computation times from 17 new orders per epoch. See the [paper](https://doi.org/10.1177/03611981261468762) for the computational settings, sensitivity analysis and complete results.
+The computational study considers 30 dynamic cases, with one to 30 new instant orders per decision epoch. The paper reports objective values within 5% of the Gurobi full-model results, with shorter computation times from 17 new orders per epoch. See the [paper citation](#citation) for the full study of computational settings, sensitivity analysis and results.
 
 ## Code and algorithm documentation
 
@@ -89,6 +89,17 @@ The examples use the standard library and include synthetic input, project files
 | [Space-time network and route feasibility](examples/01-space-time/README.md) | Travel, service and waiting arcs; time windows and load checks | Truck cost 9; robot cost 3; four infeasible route variants rejected |
 | [Dynamic order update](examples/02-dynamic-update/README.md) | Order visibility, committed prefixes, vehicle state and suffix replanning | `r2` accepted; `r3` rejected; return at time 10 |
 
+<p align="center">
+  <a href="examples/02-dynamic-update/README.md">
+    <picture>
+      <source media="(max-width: 600px)" srcset="assets/figures/dynamic-update-mobile.svg">
+      <img src="assets/figures/dynamic-update.svg" alt="Synthetic dynamic example: the D-to-A movement and pickup of r1 remain fixed at time 3. The revised route picks up r2 at C, delivers both orders at B, and returns to D at time 10; r3 is rejected." width="1000">
+    </picture>
+  </a>
+</p>
+
+*Dynamic-update example. Dark blocks preserve the committed prefix; green blocks show the replacement suffix. Times and decisions come from the [example output](examples/validation/dynamic-output.txt).*
+
 See [test results](validation/RESULTS.md) for the synthetic examples and [build instructions](docs/BUILD.md) for project requirements.
 
 ## Repository map
@@ -107,7 +118,7 @@ See [repository status](VERSION_STATUS.md) for the current contents.
 
 ## Citation
 
-Hao Zheng, Han Zheng and George Giannopoulos. *Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics*. [doi:10.1177/03611981261468762](https://doi.org/10.1177/03611981261468762).
+Hao Zheng, Han Zheng and George Giannopoulos. *Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics*. **Transportation Research Record**, accepted. DOI: 10.1177/03611981261468762.
 
 ```bibtex
 @article{zheng_integrated_routing,
