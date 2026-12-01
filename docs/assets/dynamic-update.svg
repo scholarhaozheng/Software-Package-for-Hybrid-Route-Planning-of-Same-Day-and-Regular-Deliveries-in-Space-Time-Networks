@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="500" viewBox="0 0 1000 500" role="img" aria-labelledby="title desc">
+  <title id="title">A dynamic update at time 3</title>
+  <desc id="desc">Synthetic example. The vehicle has travelled from D to A and picked up r1 by time 3. Those steps are frozen. The new route picks up r2 at C, delivers r1 and r2 at B, and returns to D at time 10. r3 is rejected. The original route returned at time 8.</desc>
+  <defs><style>text{font-family:Arial,Helvetica,sans-serif;fill:#172b3a}.small{font-size:18px}.label{font-size:22px;font-weight:600}.time{font-size:18px;fill:#526472}.white,.white text{fill:#fff}.muted{fill:#526472}</style></defs>
+  <rect x="1" y="1" width="998" height="498" rx="14" fill="#fff" stroke="#dce4e8"/>
+  <text x="34" y="45" class="small muted" letter-spacing="1.5">RUNNABLE EXAMPLE · SYNTHETIC INPUT</text>
+  <text x="34" y="84" font-size="30" font-weight="700">Keep the committed route. Replan the remaining service.</text>
+  <rect x="178" y="128" width="234" height="232" rx="8" fill="#eef2f6"/>
+  <text x="295" y="156" text-anchor="middle" class="small">Frozen prefix</text>
+  <text x="678" y="156" text-anchor="middle" class="small">Remaining route</text>
+  <path d="M412 119V367" stroke="#526472" stroke-width="2" stroke-dasharray="5 5"/>
+  <text x="412" y="114" text-anchor="middle" font-size="20" font-weight="700">Update at t = 3</text>
+  <text x="34" y="208" class="label">Before</text>
+  <text x="34" y="234" class="time">r1 accepted</text>
+  <g fill="#3c536b" stroke="#fff" stroke-width="2">
+    <rect x="178" y="184" width="156" height="60" rx="5"/><rect x="334" y="184" width="78" height="60" rx="5"/>
+  </g>
+  <g fill="#e8eef3" stroke="#fff" stroke-width="2">
+    <rect x="412" y="184" width="156" height="60" rx="5"/><rect x="568" y="184" width="78" height="60" rx="5"/><rect x="646" y="184" width="156" height="60" rx="5"/>
+  </g>
+  <g class="label" text-anchor="middle">
+    <text x="256" y="222" class="white">D → A</text><text x="373" y="222" class="white">P1</text>
+    <text x="490" y="222">A → B</text><text x="607" y="222">D1</text><text x="724" y="222">B → D</text>
+  </g>
+  <text x="34" y="302" class="label">After</text>
+  <text x="34" y="328" class="time">r1 + r2 served</text>
+  <g fill="#3c536b" stroke="#fff" stroke-width="2">
+    <rect x="178" y="278" width="156" height="60" rx="5"/><rect x="334" y="278" width="78" height="60" rx="5"/>
+  </g>
+  <g fill="#117a70" stroke="#fff" stroke-width="2">
+    <rect x="412" y="278" width="78" height="60" rx="5"/><rect x="490" y="278" width="78" height="60" rx="5"/>
+    <rect x="568" y="278" width="78" height="60" rx="5"/><rect x="646" y="278" width="78" height="60" rx="5"/>
+    <rect x="724" y="278" width="78" height="60" rx="5"/><rect x="802" y="278" width="156" height="60" rx="5"/>
+  </g>
+  <g class="label white" text-anchor="middle">
+    <text x="256" y="316">D → A</text><text x="373" y="316">P1</text><text x="451" y="316">A→C</text>
+    <text x="529" y="316">P2</text><text x="607" y="316">C→B</text><text x="685" y="316">D1</text>
+    <text x="763" y="316">D2</text><text x="880" y="316">B → D</text>
+  </g>
+  <path d="M178 366H958" stroke="#9eacb6"/>
+  <g class="time" text-anchor="middle">
+    <text x="178" y="391">0</text><text x="256" y="391">1</text><text x="334" y="391">2</text><text x="412" y="391">3</text>
+    <text x="490" y="391">4</text><text x="568" y="391">5</text><text x="646" y="391">6</text><text x="724" y="391">7</text>
+    <text x="802" y="391">8</text><text x="880" y="391">9</text><text x="958" y="391">10</text>
+  </g>
+  <text x="34" y="391" class="time">Time units</text>
+  <path d="M34 415H966" stroke="#dce4e8"/>
+  <text x="34" y="445" class="small">P1 / P2 = pickup of r1 / r2 · D1 / D2 = delivery of r1 / r2</text>
+  <text x="34" y="476" class="small">r2 accepted: C → B by t = 10</text>
+  <text x="500" y="476" class="small">r3 rejected: D → C cannot finish by t = 4</text>
+</svg>

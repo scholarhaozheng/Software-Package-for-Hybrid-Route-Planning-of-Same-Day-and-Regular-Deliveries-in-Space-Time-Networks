@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102b36">
+  <meta name="description" content="Integrated routing of trucks and autonomous delivery robots for regular and instant deliveries. Explore the LT–ADR method, research code, pseudocode and runnable C# examples.">
+  <meta property="og:title" content="LT–ADR | Integrated Routing of Trucks and Robots">
+  <meta property="og:description" content="Coordinating regular and instant deliveries through a multilayer space-time network. Method, paper results and runnable examples.">
+  <meta property="og:type" content="website">
+  <title>LT–ADR | Integrated Routing of Trucks and Robots</title>
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#top" aria-label="LT–ADR home">
+        <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true"><path d="M7 26V10h21v16H7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 26 28 10" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="7" cy="26" r="4" fill="currentColor"/><circle cx="28" cy="10" r="4" fill="currentColor"/></svg>
+        <span>LT<span class="brand-divider">—</span>ADR</span>
+      </a>
+      <button disabled class="menu-toggle" aria-expanded="false" aria-controls="main-nav"><span class="menu-lines" aria-hidden="true"></span><span class="menu-label">Menu</span></button>
+      <nav class="main-nav" id="main-nav" aria-label="Main navigation">
+        <a href="#system">System</a><a href="#method">Method</a><a href="#examples">Examples</a><a href="#results">Results</a><a href="#resources">Resources</a>
+        <a class="nav-github" href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks">GitHub repository</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow light">Urban express logistics</p>
+          <h1 id="hero-title">Coordinating trucks<br><em>&amp; delivery robots.</em></h1>
+          <p class="paper-title">Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics</p>
+          <p class="hero-description">Regular and instant deliveries, planned together. Trucks connect terminals; robots complete local pickup and last-mile service.</p>
+          <div class="hero-actions"><a class="button button-accent" href="#method">Explore the method</a><a class="button button-outline" href="#examples">Explore the examples</a></div>
+          <div class="authors"><p>Hao Zheng <span>·</span> Han Zheng <span>·</span> George Giannopoulos</p><a href="#citation">Transportation Research Record · Accepted</a></div>
+        </div>
+        <div class="journey-card">
+          <div class="figure-topline"><span>A package journey</span><span>Conceptual view</span></div>
+          <div class="segmented journey-switch" role="group" aria-label="Delivery service pattern">
+            <button disabled type="button" data-journey="cross" aria-pressed="true">Across zones</button>
+            <button disabled type="button" data-journey="local" aria-pressed="false">Within a zone</button>
+          </div>
+          <svg class="journey-map" id="journey-map" viewBox="0 0 560 300" role="img" aria-labelledby="journey-title journey-desc">
+            <title id="journey-title">A cross-regional package journey</title>
+            <desc id="journey-desc">A robot collects a package, a truck transports it between terminals, and a second robot delivers it.</desc>
+            <defs>
+              <pattern id="street-grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#294854" stroke-width=".6"/></pattern>
+            </defs>
+            <rect x="16" y="12" width="528" height="252" rx="12" fill="url(#street-grid)"/>
+            <rect x="24" y="20" width="246" height="234" rx="52" fill="#1c424b" fill-opacity=".45" stroke="#42606a" stroke-dasharray="4 7"/>
+            <rect x="290" y="20" width="246" height="234" rx="52" fill="#1c424b" fill-opacity=".45" stroke="#42606a" stroke-dasharray="4 7"/>
+            <text x="44" y="47" class="map-zone">ZONE A</text><text x="450" y="47" class="map-zone">ZONE B</text>
+            <g class="cross-journey">
+              <path d="M72 195 205 95" class="robot-path"/>
+              <path d="M205 95H355" class="truck-path"/>
+              <path d="M355 95 488 195" class="robot-path"/>
+              <rect x="252" y="62" width="57" height="29" rx="6" fill="#9adcea"/>
+              <path d="M309 72h14l8 10v10h-22Z" fill="#9adcea"/><circle cx="265" cy="94" r="5" fill="#102b36" stroke="#9adcea" stroke-width="3"/><circle cx="318" cy="94" r="5" fill="#102b36" stroke="#9adcea" stroke-width="3"/>
+              <text x="280" y="130" text-anchor="middle" class="map-leg">TRUCK</text>
+              <text x="113" y="130" text-anchor="middle" class="map-leg robot-label">ROBOT</text>
+              <text x="449" y="130" text-anchor="middle" class="map-leg robot-label">ROBOT</text>
+              <circle cx="488" cy="195" r="10" fill="#102b36" stroke="#83ebca" stroke-width="4"/>
+              <text x="488" y="228" text-anchor="middle" class="map-label">Delivery</text>
+            </g>
+            <g class="local-journey" hidden>
+              <path d="M72 195Q102 116 179 171" class="robot-path"/>
+              <circle cx="179" cy="171" r="10" fill="#102b36" stroke="#83ebca" stroke-width="4"/>
+              <text x="179" y="205" text-anchor="middle" class="map-label">Delivery</text>
+              <text x="111" y="118" text-anchor="middle" class="map-leg robot-label">ROBOT</text>
+              <text x="418" y="170" text-anchor="middle" class="map-muted">No inter-terminal leg</text>
+            </g>
+            <g>
+              <path d="m205 82 12 20h-24Z" fill="#9adcea"/><path d="m355 82 12 20h-24Z" fill="#9adcea"/>
+              <text x="205" y="67" text-anchor="middle" class="map-label">Terminal</text><text x="355" y="67" text-anchor="middle" class="map-label">Terminal</text>
+              <circle cx="72" cy="195" r="10" fill="#102b36" stroke="#83ebca" stroke-width="4"/>
+              <text x="72" y="228" text-anchor="middle" class="map-label">Pickup</text>
+            </g>
+          </svg>
+          <div class="journey-explanation" aria-live="polite"><strong id="journey-heading">ADR–LT–ADR</strong><p id="journey-copy">The package changes vehicles at terminals. Each robot operates within its service zone.</p></div>
+        </div>
+      </div>
+      <div class="container hero-foot"><span>Regular + instant demand</span><span>Separate vehicle + package routes</span><span>Periodic replanning</span></div>
+    </section>
+
+    <section class="section system-section" id="system" aria-labelledby="system-title">
+      <div class="container">
+        <div class="section-heading split-heading">
+          <div><p class="eyebrow">The delivery system</p><h2 id="system-title">The truck–robot<br><em>delivery network</em></h2></div>
+          <p>Scheduled regular deliveries follow a hub-and-spoke network. Instant orders add point-to-point demand. LT–ADR coordinates both services through a common set of vehicles and terminals.</p>
+        </div>
+        <figure class="paper-figure system-figure">
+          <div class="figure-heading"><span class="figure-label">System architecture · From the paper</span><a href="./assets/lt-adr-system.svg" class="text-link" data-figure data-title="The LT–ADR delivery system">Enlarge figure</a></div>
+          <a href="./assets/lt-adr-system.svg" data-figure data-title="The LT–ADR delivery system" aria-label="Enlarge the LT–ADR system figure"><img src="./assets/lt-adr-system.svg" width="720" height="430" alt="Three instant-delivery routes: route A stays in one robot zone; routes B and C connect zones through robot–truck–robot package transfers." loading="lazy"></a>
+          <figcaption>Instant orders use direct ADR service within one zone (A) or ADR–LT–ADR transport across zones (B and C).</figcaption>
+        </figure>
+        <div class="system-notes">
+          <article><h3>Trucks connect terminals</h3><p>Large-volume trucks (LTs) provide inter-regional transport and consolidate regular and instant packages.</p></article>
+          <article><h3>Robots serve local zones</h3><p>Autonomous delivery robots (ADRs) perform pickup and last-mile delivery, then return within their duty limits.</p></article>
+          <article><h3>Packages link the routes</h3><p>Handover locations and times must agree across the vehicle and package plans.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section method-section" id="method" aria-labelledby="method-title">
+      <div class="container">
+        <div class="section-heading split-heading">
+          <div><p class="eyebrow">The planning method</p><h2 id="method-title">Routing in<br><em>space and time</em></h2></div>
+          <p>A multilayer space-time network links locations, service states and time. A branch-and-price-based decomposition generates vehicle and package routes separately and selects compatible combinations.</p>
+        </div>
+        <div class="method-layout">
+          <div class="method-text">
+            <div class="objective"><span class="figure-label">Objective</span><p>Minimize weighted vehicle and package routing costs, with unserved-order penalties included in the package costs.</p></div>
+            <ol class="method-steps">
+              <li><h3>Build the space-time layers</h3><p>Travel, waiting, handling and transfer arcs represent movement and service over time. Coupling constraints enforce vehicle capacity.</p><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/specs/NETWORK_RULES.md">Network rules</a></li>
+              <li><h3>Construct an initial route pool</h3><p>Vehicle and package paths supply the first columns and their ownership, service and arc-incidence coefficients.</p><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/pseudocode/ArcModel.pseudo">Initialization</a></li>
+              <li><h3>Alternate master and pricing</h3><p>The restricted master selects routes. Its dual values guide separate vehicle and package pricing problems.</p><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/pseudocode/GeneratingSubProblem.pseudo">Pricing procedure</a></li>
+              <li><h3>Select integer routes</h3><p>Branching restricts route choices within the decomposition search. The pseudocode specifies physical feasibility checks for selected plans.</p><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/pseudocode/Branching.pseudo">Branching procedure</a></li>
+              <li><h3>Replan at the next epoch</h3><p>Preserve operational commitments, screen incoming orders and update the remaining service.</p><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/pseudocode/DynamicUpdate.pseudo">Dynamic updates</a></li>
+            </ol>
+          </div>
+          <figure class="paper-figure algorithm-figure">
+            <div class="figure-heading"><span class="figure-label">Decomposition · From the paper</span><a href="./assets/decomposition.svg" class="text-link" data-figure data-title="Branch-and-price-based decomposition">Enlarge</a></div>
+            <a href="./assets/decomposition.svg" data-figure data-title="Branch-and-price-based decomposition" aria-label="Enlarge the decomposition flowchart"><img src="./assets/decomposition.svg" width="438" height="503" alt="Paper algorithm: initialize routes, solve master and pricing problems, construct corresponding vehicle and package columns, and conduct branching." loading="lazy"></a>
+            <figcaption>Separate pricing problems feed the master. Corresponding vehicle and package columns support the coupling between the two route families.</figcaption>
+          </figure>
+        </div>
+        <div class="method-links"><span>Read the formulation and implementation details</span><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/docs/MODEL.md">Mathematical model</a><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/docs/PAPER_MAP.md">40-equation map</a><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/docs/TECHNICAL_NOTES.md">Technical conditions</a></div>
+      </div>
+    </section>
+
+    <section class="section examples-section" id="examples" aria-labelledby="examples-title">
+      <div class="container">
+        <div class="section-heading split-heading">
+          <div><p class="eyebrow light">Runnable C# examples · Synthetic inputs</p><h2 id="examples-title">Route feasibility<br><em>and dynamic orders</em></h2></div>
+          <p>The examples validate supplied space-time routes and replan a single vehicle's remaining service when new orders arrive.</p>
+        </div>
+        <article class="example-feasibility">
+          <div class="example-description">
+            <span class="eyebrow light">Space-time route feasibility</span><h3>Check a space-time route</h3>
+            <p>A vertex identifies a location, service state and time. The validator checks arc continuity, vehicle layers, pickup and delivery windows, and load limits.</p>
+            <p class="small-note">The truck and robot routes are checked independently.</p>
+            <a class="text-link light-link" href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/examples/01-space-time/README.md">Read the example</a>
+          </div>
+          <div class="network-panel">
+            <div class="network-toolbar"><span class="figure-label">Recorded route</span><div class="segmented" role="group" aria-label="Choose vehicle route"><button disabled data-vehicle="truck" aria-pressed="true">Truck</button><button disabled data-vehicle="robot" aria-pressed="false">Robot</button></div></div>
+            <svg class="space-time-chart" viewBox="0 0 600 275" role="img" aria-labelledby="network-title network-desc">
+              <title id="network-title">Truck route in space and time</title><desc id="network-desc">Wait at D, travel to A, pick up r1, travel to B, deliver r1 and return to D at time 10.</desc>
+              <g class="chart-grid"><path d="M70 50H540M70 130H540M70 210H540M70 50V210M164 50V210M258 50V210M352 50V210M446 50V210M540 50V210"/></g>
+              <g class="chart-axis"><text x="42" y="56" id="site-top">B</text><text x="42" y="136" id="site-middle">A</text><text x="42" y="216" id="site-bottom">D</text><text x="70" y="243">0</text><text x="164" y="243">2</text><text x="258" y="243">4</text><text x="352" y="243">6</text><text x="446" y="243">8</text><text x="540" y="243">10</text><text x="305" y="270" class="axis-title">Time units</text></g>
+              <g id="route-segments" fill="none" stroke-width="5" stroke-linecap="round"><path d="M70 210H117" stroke="#708590"/><path d="M117 210 211 130" stroke="#087b66"/><path d="M211 130H258" stroke="#ae6a16"/><path d="M258 130 399 50" stroke="#087b66"/><path d="M399 50H446" stroke="#ae6a16"/><path d="M446 50 540 210" stroke="#087b66"/></g>
+              <g id="route-points" fill="#fff" stroke="#102b36" stroke-width="2"><circle cx="70" cy="210" r="5"/><circle cx="117" cy="210" r="5"/><circle cx="211" cy="130" r="5"/><circle cx="258" cy="130" r="5"/><circle cx="399" cy="50" r="5"/><circle cx="446" cy="50" r="5"/><circle cx="540" cy="210" r="5"/></g>
+            </svg>
+            <div class="chart-legend"><span><i class="key travel"></i>Travel</span><span><i class="key service"></i>Service</span><span><i class="key waiting"></i>Waiting</span></div>
+            <div class="route-readout" aria-live="polite"><p id="vehicle-route"><strong>D · A · B · D</strong><span>Pick up r1 at 3–4; deliver at 7–8.</span></p><dl><div><dt>Route cost</dt><dd id="route-cost">9</dd></div><div><dt>Peak load / capacity</dt><dd id="route-load">1 / 2</dd></div></dl></div>
+            <p class="chart-caption">Synthetic input · Integer time units · Costs include all selected arcs</p>
+          </div>
+        </article>
+
+        <article class="dynamic-example" aria-labelledby="dynamic-title">
+          <div class="dynamic-heading"><div><p class="eyebrow light">Dynamic order update</p><h3 id="dynamic-title">Replanning after new orders arrive</h3></div><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/examples/02-dynamic-update/README.md" class="text-link light-link">Read the example</a></div>
+          <div class="dynamic-explorer">
+            <div class="stage-nav" role="group" aria-label="Stages of the recorded dynamic example">
+              <button disabled data-stage="initial" aria-pressed="false"><span>t = 0</span>Initial plan</button>
+              <button disabled data-stage="update" aria-pressed="true"><span>t = 3</span>New orders</button>
+              <button disabled data-stage="complete" aria-pressed="false"><span>t = 10</span>Return complete</button>
+            </div>
+            <div class="stage-layout">
+              <div class="stage-summary" aria-live="polite"><p class="figure-label">Recorded example output</p><h4 id="stage-title">r2 accepted, r3 rejected</h4><p id="stage-copy">At time 3, the vehicle is at A with r1 onboard. Travel from D to A and pickup of r1 remain fixed. The revised route adds r2; r3 cannot meet its delivery deadline.</p><dl class="stage-metrics"><div><dt id="stage-metric-label">Remaining travel cost</dt><dd id="stage-cost">4</dd></div><div><dt>Return time</dt><dd id="stage-return">10</dd></div><div><dt>Orders in plan</dt><dd id="stage-orders">2</dd></div></dl><p class="stage-footnote" id="stage-footnote">Candidates are considered in input order. Existing accepted orders remain mandatory.</p></div>
+              <ol class="event-list" id="event-list" aria-label="Updated route intervals">
+                <li class="committed"><span>0–2</span><div><strong>D to A</strong><small>Travel · committed</small></div></li>
+                <li class="committed"><span>2–3</span><div><strong>Pick up r1 at A</strong><small>Service · committed</small></div></li>
+                <li><span>3–4</span><div><strong>A to C</strong><small>Travel</small></div></li>
+                <li><span>4–5</span><div><strong>Pick up r2 at C</strong><small>Service</small></div></li>
+                <li><span>5–6</span><div><strong>C to B</strong><small>Travel</small></div></li>
+                <li><span>6–7</span><div><strong>Deliver r1 at B</strong><small>Service</small></div></li>
+                <li><span>7–8</span><div><strong>Deliver r2 at B</strong><small>Service</small></div></li>
+                <li><span>8–10</span><div><strong>B to D</strong><small>Return</small></div></li>
+              </ol>
+            </div>
+            <div class="order-strip"><div><strong>r1 <span>A → B</span></strong><p id="order-r1">Onboard · deadline 9</p></div><div><strong>r2 <span>C → B</span></strong><p id="order-r2">Accepted · deadline 10</p></div><div><strong>r3 <span>D → C</span></strong><p id="order-r3">Rejected · deadline 4</p></div></div>
+          </div>
+          <details class="timeline-details"><summary>Compare the original and updated timelines</summary><figure><a href="./assets/dynamic-update.svg" data-figure data-title="Synthetic dynamic update: before and after"><picture><source media="(max-width: 600px)" srcset="./assets/dynamic-update-mobile.svg"><img src="./assets/dynamic-update.svg" width="1000" height="500" loading="lazy" alt="Before and after the dynamic update: two committed steps are preserved; r2 is added and the return moves from time 8 to time 10."></picture></a><figcaption>Both plans have total travel cost 6. The completed leg costs 2; the remaining travel costs 4. Two additional service operations extend the return time from 8 to 10.</figcaption></figure></details>
+          <div class="validation-note"><strong>36 checks passed</strong><p>Recorded on 28 November 2026, using Windows 10 x64 and .NET SDK 10.0.300. The checks cover example outputs, commitment boundaries and invalid inputs.</p><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/examples/validation/RESULTS.md">Validation record</a></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section results-section" id="results" aria-labelledby="results-title">
+      <div class="container">
+        <div class="section-heading split-heading"><div><p class="eyebrow">Paper experiments</p><h2 id="results-title">Six delivery<br><em>scenarios</em></h2></div><p>The paper compares six demand and fleet configurations on a 5,000-node road network, with one distribution center and ten terminals over a one-hour operating period.</p></div>
+        <div class="result-summary"><div><strong>350</strong><span>orders served in Scenario 1</span></div><div><strong>100%</strong><span>instant and regular fulfillment in Scenario 1</span></div><div><strong>30</strong><span>dynamic computational cases</span></div></div>
+        <div class="results-grid">
+          <div class="cost-panel">
+            <div class="figure-heading"><h3>Average cost per served order</h3><span class="figure-label">Composite cost, AC</span></div>
+            <div class="cost-chart" role="group" aria-label="Average composite costs by scenario; select a scenario for details">
+              <button disabled class="cost-row selected" data-scenario="1" aria-pressed="true" aria-label="Scenario 1, average cost 4115"><span>S1</span><span class="bar-track"><span style="--bar:60.00%"></span></span><strong>4,115</strong></button>
+              <button disabled class="cost-row" data-scenario="2" aria-pressed="false" aria-label="Scenario 2, average cost 4992"><span>S2</span><span class="bar-track"><span style="--bar:72.79%"></span></span><strong>4,992</strong></button>
+              <button disabled class="cost-row" data-scenario="3" aria-pressed="false" aria-label="Scenario 3, average cost 6448"><span>S3</span><span class="bar-track"><span style="--bar:94.02%"></span></span><strong>6,448</strong></button>
+              <button disabled class="cost-row" data-scenario="4" aria-pressed="false" aria-label="Scenario 4, average cost 6858"><span>S4</span><span class="bar-track"><span style="--bar:100%"></span></span><strong>6,858</strong></button>
+              <button disabled class="cost-row" data-scenario="5" aria-pressed="false" aria-label="Scenario 5, average cost 5076"><span>S5</span><span class="bar-track"><span style="--bar:74.02%"></span></span><strong>5,076</strong></button>
+              <button disabled class="cost-row" data-scenario="6" aria-pressed="false" aria-label="Scenario 6, average cost 3400"><span>S6</span><span class="bar-track"><span style="--bar:49.58%"></span></span><strong>3,400</strong></button>
+            </div>
+            <p class="small-note">AC combines travel-distance and operation-time terms. Scenario configurations differ in demand mix and robot fleet size.</p>
+          </div>
+          <div class="scenario-panel">
+            <label for="scenario-select">Scenario</label><select disabled id="scenario-select"><option value="1">Scenario 1 · Mixed demand</option><option value="2">Scenario 2 · Mixed demand</option><option value="3">Scenario 3 · Mixed demand</option><option value="4">Scenario 4 · Instant only</option><option value="5">Scenario 5 · Mixed demand</option><option value="6">Scenario 6 · Regular only</option></select>
+            <div aria-live="polite"><h3 id="scenario-title">All 350 requests served.</h3><p id="scenario-description">150 instant and 200 regular orders, with 2 trucks in total and 3 robots per terminal.</p><dl class="scenario-metrics"><div><dt>Instant fulfilled</dt><dd id="scenario-instant">100%</dd></div><div><dt>Regular fulfilled</dt><dd id="scenario-regular">100%</dd></div><div><dt>Average cost</dt><dd id="scenario-cost">4,115</dd></div></dl></div>
+            <p class="comparison-note">Scenario 1 has the lowest AC among the mixed-demand scenarios. Its AC is about 40% below instant-only Scenario 4, which uses a different fleet and demand mix.</p>
+          </div>
+        </div>
+        <details class="data-details"><summary>All scenario settings and results</summary><div class="table-scroll" tabindex="0" role="region" aria-label="Scenario results table, scroll horizontally on small screens"><table class="results-table"><caption>Paper results · Two trucks in every scenario · I = instant, R = regular</caption><thead><tr><th scope="col">Scenario</th><th scope="col">Robots / terminal</th><th scope="col">Orders I / R</th><th scope="col">Fulfilled I / R</th><th scope="col">Served</th><th scope="col">AC</th></tr></thead><tbody>
+          <tr data-result="1" data-robots="3" data-instant="150" data-regular="200" data-fi="100%" data-fr="100%" data-served="350" data-cost="4115"><th scope="row">1</th><td>3</td><td>150 / 200</td><td>100% / 100%</td><td>350</td><td>4,115</td></tr>
+          <tr data-result="2" data-robots="2" data-instant="150" data-regular="100" data-fi="100%" data-fr="100%" data-served="250" data-cost="4992"><th scope="row">2</th><td>2</td><td>150 / 100</td><td>100% / 100%</td><td>250</td><td>4,992</td></tr>
+          <tr data-result="3" data-robots="1" data-instant="150" data-regular="50" data-fi="62%" data-fr="100%" data-served="143" data-cost="6448"><th scope="row">3</th><td>1</td><td>150 / 50</td><td>62% / 100%</td><td>143</td><td>6,448</td></tr>
+          <tr data-result="4" data-robots="2" data-instant="150" data-regular="0" data-fi="84%" data-fr="—" data-served="126" data-cost="6858"><th scope="row">4</th><td>2</td><td>150 / 0</td><td>84% / —</td><td>126</td><td>6,858</td></tr>
+          <tr data-result="5" data-robots="5" data-instant="150" data-regular="300" data-fi="100%" data-fr="100%" data-served="450" data-cost="5076"><th scope="row">5</th><td>5</td><td>150 / 300</td><td>100% / 100%</td><td>450</td><td>5,076</td></tr>
+          <tr data-result="6" data-robots="2" data-instant="0" data-regular="200" data-fi="—" data-fr="100%" data-served="200" data-cost="3400"><th scope="row">6</th><td>2</td><td>0 / 200</td><td>— / 100%</td><td>200</td><td>3,400</td></tr>
+        </tbody></table></div><p class="small-note">“—” indicates that no orders of that type are present.</p></details>
+        <div class="computational-result"><h3>Computation under dynamic demand</h3><p>Across 30 cases with 1–30 new instant orders per decision epoch, the paper reports objective values within 5% of the Gurobi full-model results. Computation times are shorter from 17 new orders per epoch in the tested cases.</p><a href="#citation">Paper citation</a></div>
+      </div>
+    </section>
+
+    <section class="section resources-section" id="resources" aria-labelledby="resources-title">
+      <div class="container">
+        <div class="section-heading split-heading"><div><p class="eyebrow">Code and documentation</p><h2 id="resources-title">Code, algorithms<br><em>and examples</em></h2></div><p>The repository contains C# research routines, algorithm pseudocode with module interfaces, and runnable examples for route feasibility and dynamic updates.</p></div>
+        <div class="resource-list">
+          <article><span class="resource-kind">C# research code</span><div><h3>Network, master, pricing and updates</h3><p>The research source uses Windows/.NET Framework and Gurobi. The source map identifies the routines and their dependencies.</p></div><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/docs/SOURCE_MAP.md">Browse source map</a></article>
+          <article><span class="resource-kind">Pseudocode</span><div><h3>Algorithm procedures and interfaces</h3><p>17 modules cover initialization, route coefficients, the master, pricing, branching and periodic updates, including interfaces absent from the C# source.</p></div><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/pseudocode/README.md">Read the algorithms</a></article>
+          <article><span class="resource-kind">Synthetic examples</span><div><h3>Two runnable .NET applications</h3><p>Project files, synthetic JSON inputs and recorded outputs for route feasibility and dynamic order updates.</p></div><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/examples/README.md">Open the examples</a></article>
+          <article><span class="resource-kind">Paper experiments</span><div><h3>Scenario comparisons and computation</h3><p>Six delivery scenarios and 30 dynamic computational cases reported in the article.</p></div><a href="#citation">Cite the paper</a></article>
+        </div>
+        <div class="quickstart" id="run">
+          <div><p class="eyebrow">Run locally</p><h3>Run the C# examples</h3><p>Get the repository, install the .NET 10 SDK and PowerShell 7, then run from the repository root. The examples use the standard library; no Gurobi installation or NuGet packages are required.</p><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks" class="text-link">Get the repository</a></div>
+          <div class="command-panel"><div class="code-heading"><span>PowerShell</span><button disabled type="button" class="copy-button" data-copy="run-commands">Copy commands</button></div><pre id="run-commands" tabindex="0" role="region" aria-label="Example run commands"><code>pwsh -File examples/run.ps1
+pwsh -File examples/verify.ps1</code></pre><p>Run both examples, then check valid and invalid inputs.</p><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/docs/BUILD.md">Build instructions</a></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="citation-section" id="citation" aria-labelledby="citation-title">
+      <div class="container citation-grid">
+        <div><p class="eyebrow light">Publication</p><h2 id="citation-title">Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics</h2><p class="citation-authors">Hao Zheng, Han Zheng and George Giannopoulos</p><p><em>Transportation Research Record</em>, accepted.</p><p class="doi">DOI: 10.1177/03611981261468762</p><a class="button button-outline" href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks">View on GitHub</a></div>
+        <div class="citation-code"><div class="code-heading"><span>BibTeX</span><button disabled type="button" class="copy-button" data-copy="bibtex">Copy citation</button></div><pre id="bibtex" tabindex="0" role="region" aria-label="BibTeX citation"><code>@article{zheng_integrated_routing,
+  author = {Zheng, Hao and Zheng, Han
+    and Giannopoulos, George},
+  title = {Integrated Routing of Trucks
+    and Robots for Multimodal Urban
+    Express Logistics},
+  journal = {Transportation Research Record},
+  note = {Accepted},
+  doi = {10.1177/03611981261468762}
+}</code></pre></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer"><div class="container"><a class="brand footer-brand" href="#top">LT—ADR</a><p>Truck–robot coordination for urban express logistics.</p><div><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/READING_GUIDE.md">Reading guide</a><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/docs/TECHNICAL_NOTES.md">Technical notes</a><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks">GitHub</a></div></div></footer>
+
+  <dialog id="figure-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-toolbar"><h2 id="dialog-title">Paper figure</h2><div><button disabled type="button" id="zoom-figure">Zoom in</button><a id="open-figure" href="./assets/lt-adr-system.svg" target="_blank" rel="noopener noreferrer">Open SVG</a><button disabled type="button" id="close-figure" aria-label="Close figure">Close</button></div></div>
+    <div class="dialog-image-wrap" tabindex="0" role="region" aria-label="Enlarged figure"><img id="dialog-image" src="./assets/lt-adr-system.svg" alt="Enlarged paper figure"></div>
+  </dialog>
+  <p class="copy-status" role="status" aria-live="polite"></p>
+</body>
+</html>
