@@ -14,7 +14,6 @@ namespace OptimizationIntegrationSystem.zhenghao
     {
         public static void Generating_TS_RS_results_method()
         {
-            DateTime start = DateTime.Now; //获取代码段执行开始时的时间
             List<string> corLines_all = new List<string>();
             List<string> tWLines_all = new List<string>();
             Dictionary<IndividualID, List<string>> pas_for_specific_veh_CorLines_all = new Dictionary<IndividualID, List<string>>();
@@ -29,6 +28,7 @@ namespace OptimizationIntegrationSystem.zhenghao
                 int served_passengers_all = 0;
                 int all_passengers = 0;
                 double total_cost_all = 0;
+                int completedFragments = 0;
                 string FilePath = "file220501_12";
                 string filepath_TsOrNotRideShareOrNot = @"" + FilePath + "\\" + "TsOrNotRideShareOrNot0501_12" + "\\" + "TsOrNotRideShareOrNot" + caseIndex.ToString()+ ".txt";
                 for (int i = 1; i < 6; i++)
@@ -54,7 +54,14 @@ namespace OptimizationIntegrationSystem.zhenghao
                     string[] corLines = File.ReadAllLines(filepathCorPas);
                     string[] tWLines = File.ReadAllLines(filepathTWPas);
 
-                    StreamWriter sw = new StreamWriter(@"" + FilePath + "\\" + FilePath + "_ConsoleOutput.txt");
+                    DateTime start = DateTime.Now;
+                    TextWriter previousConsole = Console.Out;
+                    GRBModel myModel_sta = null;
+                    using (StreamWriter sw = new StreamWriter(Path.Combine(FilePath,
+                        FilePath + "_case" + caseIndex + "_fragment" + i + "_ConsoleOutput.txt")))
+                    {
+                    try
+                    {
                     Console.SetOut(sw);
 
                     Dictionary<IndividualID, List<PointTW>> coorTwDicVeh;
@@ -77,7 +84,6 @@ namespace OptimizationIntegrationSystem.zhenghao
                     coorTWDicVehCor = coorTWDicVehCor.Concat(coordTWDic_visvehCor).ToDictionary(postParK => postParK.Key, PostParV => PostParV.Value);
 
                     RoadNetwork_no_vis roadNetwork = new RoadNetwork_no_vis(coorTwDicPas_static, coorTWDicVehCor, coorTwDicVeh, tsTime, optime);
-                    //这些应该调用的时候放到main里面去
                     roadNetwork.GetArc(
                     out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, Dictionary<ArcID, Dictionary<ArcTime, Arc>>>>> arcDic,
                     out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, List<Arc>>>> arcDicIndiTypeIDArcType,
@@ -90,7 +96,7 @@ namespace OptimizationIntegrationSystem.zhenghao
 
 
                     vrp_time_space vrp_time_space = new vrp_time_space(arcDic, arcDicIndiTypeIDArcType, arcDicIndiTypeID, capacity, DicFirstSpaceTimeVertex, DicSecondSpaceTimeVertex, ListSpaceTimeVertices, indiID_TS_int, indiID_RS_int);
-                    GRBModel myModel_sta = vrp_time_space.SetMyModel();
+                    myModel_sta = vrp_time_space.SetMyModel();
                     vrp_time_space.Generating_Vars_Obj(myModel_sta,
                     out Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarYDic,
                     out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, List<ArcGRBVar>>>> VarY_TypeIDArc_Dic,
@@ -100,6 +106,13 @@ namespace OptimizationIntegrationSystem.zhenghao
                     out Dictionary<IndividualID, Dictionary<IndividualID, IndexGRBVar>> VarZDic_pas_Z);
                     vrp_time_space.StartStaticModelOptimization(arcDic, VarYDic, VarY_TypeIDArc_Dic, ArcGRBVarY_ID_ijtts, ArcGRBVarYListijtts, VarZDic, myModel_sta, out List<IndividualID> pasList);
                     myModel_sta.Write("result_sta_no_vis" + FilePath + ".lp");
+                    if (!Program.HasIncumbent(myModel_sta))
+                    {
+                        Console.WriteLine("Fragment " + i + " has no incumbent; status=" + myModel_sta.Status + ".");
+                        continue;
+                    }
+                    Console.WriteLine("Fragment " + i + ": solver status=" + myModel_sta.Status +
+                        ", incumbents=" + myModel_sta.SolCount + ".");
                     string elapsedTime = Program.GetOperationalTime(start, pasNum, vehNum, myModel_sta.ObjVal);
                     Program.Generating_Results(myModel_sta, VarZDic, VarYDic,
         out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>> Y_typeIDRID_string_dic,
@@ -130,39 +143,25 @@ namespace OptimizationIntegrationSystem.zhenghao
                     Program.GeneratingRoutes(Y_string_dic_all, Y_string_dic_all2, Y_timestring_dic_all, Y_combined_string_dic_all,
                         iter_and_objective, BB_sequence_iter, 1, BB_node_list, arcDicIndiTypeID);
 
-                    List<IndividualID> chosen_pasList = new List<IndividualID>();
-                    foreach (var c in VarYDic)
-                    {
-                        if (c.Key.ToString() == "veh" || c.Key.ToString() == "pasDown")
-                        {
-                            continue;
-                        }
-                        foreach (var d in c.Value)
-                        {
-                            List<ArcGRBVar> ArcYList = d.Value;
-                            ArcYList = ArcYList.OrderBy(a => (a.arc.timeVertices[1] + a.arc.timeVertices[0])).ToList();
-                            ArcGRBVar startArc = ArcYList.Where(x => x.arc.arcType.ToString() == "start").ToList()[0];
-                            ArcGRBVar endArc = ArcYList.Where(x => x.arc.arcType.ToString() == "end").ToList()[0];
-                            int startArc_index = ArcYList.IndexOf(startArc);
-                            int endArc_index = ArcYList.IndexOf(endArc);
-                            ArcYList.RemoveAt(endArc_index);
-                            ArcYList.RemoveAt(startArc_index);
-                            ArcYList.Insert(0, startArc);
-                            ArcYList.Add(endArc);
-                            foreach (ArcGRBVar arcGRBVar in ArcYList)
-                            {
-                                if (arcGRBVar.GRBV.X == 0)
-                                {
-                                    continue;
-                                }
-                                chosen_pasList.Add(d.Key);
-                                break;
-                            }
-                        }
-                    }
+                    completedFragments++;
                     Console.WriteLine();
-                    sw.Flush();
-                    sw.Close();
+                    }
+                    catch (Exception exception)
+                    {
+                        previousConsole.WriteLine("Case " + caseIndex + ", fragment " + i + " failed: " + exception.Message);
+                    }
+                    finally
+                    {
+                        Console.SetOut(previousConsole);
+                        if (myModel_sta != null) myModel_sta.Dispose();
+                    }
+                    }
+                }
+                if (completedFragments != 5)
+                {
+                    Console.WriteLine("Case " + caseIndex + " is incomplete (" + completedFragments +
+                        "/5 fragments); no aggregate result row was written.");
+                    continue;
                 }
 
                 Program.Generating_TS_RS_Results(caseIndex, FilePath,

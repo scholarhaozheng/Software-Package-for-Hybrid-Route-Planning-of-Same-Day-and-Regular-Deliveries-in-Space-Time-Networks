@@ -46,9 +46,9 @@ namespace OptimizationIntegrationSystem.zhenghao
         Dictionary<IndividualType, Dictionary<IndividualID, List<Arc>>> arcDicIndiTypeID;
         public DynConstrGenerater(GRBModel myModel_sta, GRBModel myModel_dy, int ImT,
             Dictionary<IndividualType, List<IndexGRBVar>> VarZDic,
-            Dictionary<IndividualType, List<IndexGRBVar>> VarZDic_dy,///0808 比起上一个版本，我将VarZDic_dy也输了进来
+            Dictionary<IndividualType, List<IndexGRBVar>> VarZDic_dy,
             Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarYDic,
-            Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarYDic_dy,///0808 比起上一个版本，我将VarYDic_dy也输了进来
+            Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarYDic_dy,
             Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, Dictionary<ArcID, Dictionary<ArcTime, Arc>>>>> arcDic,
             Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, Dictionary<ArcID, Dictionary<ArcTime, Arc>>>>> arcDic_dy,
           Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, List<Arc>>>> arcDicIndiTypeIDArcType,
@@ -70,9 +70,9 @@ namespace OptimizationIntegrationSystem.zhenghao
             individualTypeListPas = new List<IndividualType>();
             individualTypeList = arcDic.Keys.ToList();
 
-            pasUp = individualTypeList[0];
-            pasDown = individualTypeList[1];
-            veh = individualTypeList[2];
+            pasUp = "pasUp";
+            pasDown = "pasDown";
+            veh = "veh";
             individualTypeListPas.Add(pasUp);
             individualTypeListPas.Add(pasDown);
 
@@ -101,112 +101,140 @@ namespace OptimizationIntegrationSystem.zhenghao
             pointTsO.individualID = "TsO";pointTsO.individualID.O_or_D_or_M_none = "none";pointTsO.individualID.OutOrBack = "none";pointTsO.individualID.OutOrBack = "none";
             pointTsO.pointType = "TsO";
             pointTsD.individualID = "TsD";pointTsD.individualID.O_or_D_or_M_none = "none";pointTsD.individualID.OutOrBack = "none";
-            pointTsD.pointType = "TsD";pointO.individualID.individualType = "none"; pointD.individualID.individualType = "none"; pointVO.individualID.individualType = "none"; pointVD.individualID.individualType = "none"; pointTsO.individualID.individualType = "none"; pointTsD.individualID.individualType = "none";
+            pointTsD.pointType = "TsD";pointO.individualID.individualType = "none"; pointD.individualID.individualType = "none"; pointTsO.individualID.individualType = "none"; pointTsD.individualID.individualType = "none";
             pointVO.individualID = "VO"; pointVO.individualID.O_or_D_or_M_none = "none";pointVO.individualID.OutOrBack = "none";
             pointVO.pointType = "VO";
             pointVD.individualID = "VD"; pointVD.individualID.O_or_D_or_M_none = "none";pointVD.individualID.OutOrBack = "none";
             pointVD.pointType = "VD";
+            pointVO.individualID.individualType = "none";
+            pointVD.individualID.individualType = "none";
         }
 
+
+        internal static bool IsCommittedInterval(int departure, int arrival, int implementationTime)
+        {
+            if (arrival < departure) throw new ArgumentException("An arc cannot arrive before departure.");
+            return arrival <= implementationTime || departure < implementationTime;
+        }
+
+        internal static ArcGRBVar FindMatchingArc(IEnumerable<ArcGRBVar> candidates, Arc arc)
+        {
+            var matches = candidates.Where(candidate => candidate.arc.Equals(arc)).ToList();
+            if (matches.Count > 1) throw new InvalidOperationException("Duplicate arc identity: " + arc.arcVarName);
+            return matches.SingleOrDefault();
+        }
+
+        internal static bool IsBookkeepingArc(Arc arc)
+        {
+            if (arc.SpaceTimeVertex1.timeVertex != arc.SpaceTimeVertex2.timeVertex ||
+                (arc.arcType.ToString() != "start" && arc.arcType.ToString() != "end")) return false;
+            string tail = arc.SpaceTimeVertex1.spaceVertex.individualID.ToString();
+            string head = arc.SpaceTimeVertex2.spaceVertex.individualID.ToString();
+            return tail == "O" || tail == "VO" || tail == "TsO" ||
+                head == "D" || head == "VD" || head == "TsD";
+        }
+
+        internal static bool IsUnusedVehicleEnd(Arc arc)
+        {
+            IndividualID origin = arc.SpaceTimeVertex1.spaceVertex.individualID;
+            return arc.individualType == "veh" && arc.arcType.ToString() == "end" && arc.value == 0 &&
+                arc.SpaceTimeVertex1.timeVertex == arc.SpaceTimeVertex2.timeVertex &&
+                origin.OutOrBack == "Out" && origin.IDIndex == arc.individualID.IDIndex &&
+                origin.individualType == arc.individualID.individualType && origin.UpOrDown == arc.individualID.UpOrDown &&
+                arc.SpaceTimeVertex2.spaceVertex.individualID == "VD";
+        }
+
+        internal static bool MustFreezeArc(Arc arc, int implementationTime, bool hasPhysicalPrefix)
+        {
+            if (IsUnusedVehicleEnd(arc)) return false;
+            if (IsBookkeepingArc(arc) && !hasPhysicalPrefix) return false;
+            return IsCommittedInterval(arc.SpaceTimeVertex1.timeVertex, arc.SpaceTimeVertex2.timeVertex, implementationTime);
+        }
 
         public GRBModel Generating_Dy_Constr()
         {
-            GRBModel myModel_dy_out = this.myModel_dy;
-            if (myModel_sta.Status != GRB.Status.OPTIMAL)
-            { return null; }
-
-            for (int i = 0; i < this.VarYDic.Count; i++)
+            Program.RequireIncumbent(myModel_sta, "Dynamic commitment freezing");
+            if (myModel_dy == null) throw new ArgumentNullException("myModel_dy");
+            var fixedAssignments = new HashSet<string>();
+            var ownersWithPhysicalPrefix = new Dictionary<IndividualType, HashSet<IndividualID>>();
+            foreach (var ownerType in VarYDic)
             {
-                IndividualType individualType = VarYDic.Keys.ToList()[i];
-                for (int j = 0; j < VarYDic[individualType].Count; j++)
+                ownersWithPhysicalPrefix.Add(ownerType.Key, new HashSet<IndividualID>());
+                foreach (var owner in ownerType.Value)
                 {
-                    IndividualID individualID = VarYDic[individualType].Keys.ToList()[j];
-                    for (int ID = 0; ID < VarYDic[individualType][individualID].Count; ID++)
+                    bool hasPhysicalPrefix = owner.Value.Any(value =>
+                        !IsBookkeepingArc(value.arc) &&
+                        IsCommittedInterval(value.arc.SpaceTimeVertex1.timeVertex, value.arc.SpaceTimeVertex2.timeVertex, ImT) &&
+                        Program.BinaryServiceValue(value.GRBV.X, value.GRBV.VarName) == 1);
+                    if (hasPhysicalPrefix) ownersWithPhysicalPrefix[ownerType.Key].Add(owner.Key);
+                    Dictionary<IndividualID, List<ArcGRBVar>> newOwners;
+                    List<ArcGRBVar> newArcs;
+                    if (!VarYDic_dy.TryGetValue(ownerType.Key, out newOwners) ||
+                        !newOwners.TryGetValue(owner.Key, out newArcs))
+                        throw new InvalidOperationException("Dynamic network removed owner " + owner.Key + ".");
+                    foreach (ArcGRBVar oldArc in owner.Value)
                     {
-                        ArcGRBVar ArcGRBVarY = VarYDic[individualType][individualID][ID];
-                        string Y_i = ArcGRBVarY.arc.SpaceTimeVertex1.spaceVertex.individualID.ToString();
-                        int Y_t = ArcGRBVarY.arc.SpaceTimeVertex1.timeVertex;
-                        int Y_tt = ArcGRBVarY.arc.SpaceTimeVertex2.timeVertex;
-
-                        if (ImT >= Y_tt)
+                        if (!MustFreezeArc(oldArc.arc, ImT, hasPhysicalPrefix)) continue;
+                        int oldValue = Program.BinaryServiceValue(oldArc.GRBV.X, oldArc.GRBV.VarName);
+                        ArcGRBVar newArc = FindMatchingArc(newArcs, oldArc.arc);
+                        if (newArc == null)
                         {
-                            ArcGRBVar ArcGRBVarY_dy = VarYDic_dy[individualType][individualID].Where(t =>
-                                t.arc.arcID.ToString() == ArcGRBVarY.arc.arcID.ToString() &&
-                                t.arc.arcTime.ToString() == ArcGRBVarY.arc.arcTime.ToString()).ToList()[0];
-                            GRBLinExpr constr_dy = new GRBLinExpr();
-                            constr_dy = ArcGRBVarY_dy.GRBV - ArcGRBVarY.GRBV.X;////0808 我修改了这里，将新生成的dic中的Y放进constraint中
-                            myModel_dy_out.AddConstr(constr_dy, GRB.EQUAL, 0, "Constr_add_" + ArcGRBVarY.GRBV.VarName);
-
-                            if (ArcGRBVarY.GRBV.X==1&&
-                                ((ArcGRBVarY.arc.SpaceTimeVertex1.spaceVertex.individualID.ToString() == "O" + ArcGRBVarY.arc.individualID
-                                && ArcGRBVarY.arc.SpaceTimeVertex2.spaceVertex.individualID.ToString() == ArcGRBVarY.arc.individualID
-                                && ArcGRBVarY.arc.individualType == pasUp) ||
-                                (ArcGRBVarY.arc.SpaceTimeVertex1.spaceVertex.individualID.ToString() == ArcGRBVarY.arc.individualID
-                                && ArcGRBVarY.arc.SpaceTimeVertex2.spaceVertex.individualID.ToString() == "D" + ArcGRBVarY.arc.individualID
-                                && ArcGRBVarY.arc.individualType == pasDown)))//如果符合提交时间的arc是start arc或者end arc
-                            {
-                                List<IndexGRBVar> IndexGRBVarZList = VarZDic[veh].Where(t =>
-                                t.IndividualIDPas.ToString() == ArcGRBVarY.arc.individualID.ToString()).ToList();
-                                //那么选出z字典中所有与该乘客相关的z
-                                foreach (IndexGRBVar IndexGRBVarZ in IndexGRBVarZList)
-                                {//对于对应着该乘客的各个车辆
-                                    IndexGRBVar IndexGRBVarZ_dy = VarZDic_dy[veh].Where(t =>
-                                t.IndividualIDPas.ToString() == ArcGRBVarY.arc.individualID.ToString()&&
-                                t.IndividualIDVeh.ToString() == IndexGRBVarZ.IndividualIDVeh.ToString()).ToList()[0];
-                                    GRBLinExpr constr_dy_Z = new GRBLinExpr();
-                                    constr_dy_Z = IndexGRBVarZ_dy.GRBV - IndexGRBVarZ.GRBV.X;
-                                    myModel_dy_out.AddConstr(constr_dy_Z, GRB.EQUAL, 0, "Constr_add_Z_"
-                                        + IndexGRBVarZ.IndividualIDPas.ToString()+"_"
-                                        + IndexGRBVarZ.IndividualIDVeh.ToString());
-                                }
-
-                            }
-
+                            if (oldValue == 1)
+                                throw new InvalidOperationException("Dynamic network removed committed arc " + oldArc.GRBV.VarName + ".");
+                            continue;
                         }
+                        myModel_dy.AddConstr(newArc.GRBV, GRB.EQUAL, oldValue, "Constr_add_" + oldArc.GRBV.VarName);
 
+                        bool pickup = oldArc.arc.individualType == pasUp &&
+                            oldArc.arc.SpaceTimeVertex1.spaceVertex.individualID.ToString() == "O" + oldArc.arc.individualID &&
+                            oldArc.arc.SpaceTimeVertex2.spaceVertex.individualID == oldArc.arc.individualID;
+                        bool delivery = oldArc.arc.individualType == pasDown &&
+                            oldArc.arc.SpaceTimeVertex1.spaceVertex.individualID == oldArc.arc.individualID &&
+                            oldArc.arc.SpaceTimeVertex2.spaceVertex.individualID.ToString() == "D" + oldArc.arc.individualID;
+                        if (oldValue != 1 || !(pickup || delivery)) continue;
+                        foreach (IndexGRBVar oldAssignment in VarZDic[veh].Where(value => value.IndividualIDPas == oldArc.arc.individualID))
+                        {
+                            string key = oldAssignment.IndividualIDPas + ":" + oldAssignment.IndividualIDVeh;
+                            if (!fixedAssignments.Add(key)) continue;
+                            IndexGRBVar newAssignment = VarZDic_dy[veh].SingleOrDefault(value =>
+                                value.IndividualIDPas == oldAssignment.IndividualIDPas &&
+                                value.IndividualIDVeh == oldAssignment.IndividualIDVeh);
+                            if (newAssignment == null)
+                                throw new InvalidOperationException("Dynamic network removed committed assignment " + key + ".");
+                            myModel_dy.AddConstr(newAssignment.GRBV, GRB.EQUAL, oldAssignment.GRBV.X, "Constr_add_Z_" + key);
+                        }
                     }
                 }
-
             }
 
-            foreach (var arcDicIndiTypeIDTimeKV in arcDic)
-            {
-                Dictionary<IndividualID, Dictionary<ArcType, Dictionary<ArcID, Dictionary<ArcTime, Arc>>>> arcDicIndiTypeIDTime = arcDicIndiTypeIDTimeKV.Value;
-                IndividualType individualTypePas = arcDicIndiTypeIDTimeKV.Key;
-                if (!(individualTypePas == pasUp || individualTypePas == pasDown))
+            // New arcs must not create departures or completed actions in the executed prefix.
+            foreach (var ownerType in VarYDic_dy)
+                foreach (var owner in ownerType.Value)
                 {
-                    continue;
-                }
-                foreach (var arcDicIDTimeKV in arcDicIndiTypeIDTime)
-                {
-                    IndividualID individualIDPas = arcDicIDTimeKV.Key;
-                    if (individualIDPas.ToString()=="pasUp5")
-                    {
-
-                    }
-                    GRBLinExpr constr_Z_HaveToServe = new GRBLinExpr();
-                    int ServedOrNot = 0;
-                    foreach (IndividualID individualIDVeh in VehList)
-                    {
-                        IndexGRBVar indexGRBVarZ = VarZDic[veh].Find(
-                            t => t.IndividualIDPas == individualIDPas && t.IndividualIDVeh == individualIDVeh);
-                        IndexGRBVar indexGRBVarZ_dy = VarZDic_dy[veh].Find(
-                            t => t.IndividualIDPas == individualIDPas && t.IndividualIDVeh == individualIDVeh);
-                        ServedOrNot += (int)indexGRBVarZ.GRBV.X;
-                        constr_Z_HaveToServe += indexGRBVarZ_dy.GRBV;
-
-                    }
-                    if (ServedOrNot==1)
-                    {
-                        myModel_dy_out.AddConstr(constr_Z_HaveToServe, GRB.EQUAL, 1, "constr_Z_HaveToServe_" + individualIDPas.ToString());
-                    }
+                    Dictionary<IndividualID, List<ArcGRBVar>> oldOwners;
+                    List<ArcGRBVar> oldArcs = null;
+                    if (VarYDic.TryGetValue(ownerType.Key, out oldOwners)) oldOwners.TryGetValue(owner.Key, out oldArcs);
+                    HashSet<IndividualID> prefixOwners;
+                    bool hasPhysicalPrefix = ownersWithPhysicalPrefix.TryGetValue(ownerType.Key, out prefixOwners) && prefixOwners.Contains(owner.Key);
+                    foreach (ArcGRBVar newArc in owner.Value)
+                        if (MustFreezeArc(newArc.arc, ImT, hasPhysicalPrefix) &&
+                            (oldArcs == null || FindMatchingArc(oldArcs, newArc.arc) == null))
+                            myModel_dy.AddConstr(newArc.GRBV, GRB.EQUAL, 0, "Constr_no_past_" + newArc.GRBV.VarName);
                 }
 
-            }
-
-            return myModel_dy_out;
-
+            foreach (IndividualType type in new IndividualType[] { pasUp, pasDown })
+                foreach (IndividualID order in arcDic[type].Keys)
+                {
+                    double oldService = VarZDic[veh].Where(value => value.IndividualIDPas == order).Sum(value => value.GRBV.X);
+                    if (Program.BinaryServiceValue(oldService, order.ToString()) == 0) continue;
+                    var assignments = VarZDic_dy[veh].Where(value => value.IndividualIDPas == order).ToList();
+                    if (assignments.Count == 0)
+                        throw new InvalidOperationException("Dynamic network removed accepted order " + order + ".");
+                    GRBLinExpr service = new GRBLinExpr();
+                    foreach (IndexGRBVar assignment in assignments) service += assignment.GRBV;
+                    myModel_dy.AddConstr(service, GRB.EQUAL, 1, "constr_Z_HaveToServe_" + order);
+                }
+            return myModel_dy;
         }
-
     }
 }

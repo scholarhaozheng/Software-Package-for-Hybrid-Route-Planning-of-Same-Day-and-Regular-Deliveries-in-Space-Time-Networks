@@ -1,5 +1,5 @@
 {
-  "date": "2026-11-28",
+  "date": "2026-12-13",
   "environment": {
     "os": "Windows 10 x64",
     "dotnetSdk": "10.0.300",
@@ -31,7 +31,7 @@
   },
   "processChecks": {
     "status": "passed",
-    "count": 36,
+    "count": 40,
     "assertions": [
       "exit code",
       "expected output"
@@ -50,6 +50,9 @@
     "delivery in progress",
     "update at time zero",
     "single-site service",
-    "single-site idle vehicle"
+    "single-site idle vehicle",
+    "accumulated route cost overflow",
+    "finite alternative to overflowing route",
+    "combined prefix and suffix cost overflow"
   ]
 }

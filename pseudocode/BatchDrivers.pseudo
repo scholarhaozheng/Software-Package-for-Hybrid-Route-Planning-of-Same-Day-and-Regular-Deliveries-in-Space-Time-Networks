@@ -7,7 +7,7 @@ PROCEDURE RunBatch(manifest,configuration)
     FOR each declared case and variant
         Handle validation/loading/run failures within this case: record the failed
             step, available result and status, then continue with the next entry.
-        Never invent metrics or discard an already returned static/dynamic result.
+        Keep unavailable metrics empty and retain returned static/dynamic results.
         resolve required coordinate/window/flag/schedule files from the manifest
         effectiveConfig := independent copy of configuration with
             caseDirectory=case.directory,selection=case.selection,

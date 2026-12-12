@@ -8,7 +8,7 @@ The tables map the paper's equations 1--40 and periodic rescheduling framework t
 
 Unqualified C# filenames refer to repository-root files. The [source map](SOURCE_MAP.md) describes the modules; the [coverage map](COVERAGE.md) distinguishes implemented behavior from the specification.
 
-These are correspondence links, not assertions that every linked procedure reproduces an equation unchanged. For equations 13, 21 and 25--28, the specification supplies explicit carrier-flow constraints; its coupling-variable domain replaces equation 31's product-variable domain. Pricing for equations 32 and 37 is rederived from those rows. [MODEL.md](MODEL.md#carrier-flow-coupling-in-the-specification) gives the complete formulation and explains the distinction. The historical C# implementation remains separately identified.
+For equations 13, 21 and 25--28, the specification supplies carrier-flow constraints; its coupling-variable domain replaces equation 31's product-variable domain. Pricing for equations 32 and 37 is derived from those rows. [MODEL.md](MODEL.md#carrier-flow-coupling-in-the-specification) gives the formulation and explains its relationship to the paper's model.
 
 | Equation | Paper role | Implementation reference | Specification |
 | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ These are correspondence links, not assertions that every linked procedure repro
 | 33 | Vehicle-pricing source | Same vehicle pricing | [SubProblemGeneratorVeh](../pseudocode/SubProblemGeneratorVeh.pseudo) |
 | 34 | Vehicle-pricing sink | Same vehicle pricing | [SubProblemGeneratorVeh](../pseudocode/SubProblemGeneratorVeh.pseudo) |
 | 35 | Vehicle-pricing balance | Same vehicle pricing | [SubProblemGeneratorVeh](../pseudocode/SubProblemGeneratorVeh.pseudo) |
-| 36 | Vehicle-pricing duty limit | Same vehicle pricing | [SubProblemGeneratorVeh](../pseudocode/SubProblemGeneratorVeh.pseudo) |
+| 36 | Vehicle-pricing duty limit | The C# vehicle-pricing interface has no duty-limit parameter | [SubProblemGeneratorVeh](../pseudocode/SubProblemGeneratorVeh.pseudo) |
 | 37 | Separate package reduced cost | `SubProblemGeneratorPas.cs`; [package pricing](../pseudocode/SubProblemGeneratorPas.pseudo) | [SubProblemGeneratorPas](../pseudocode/SubProblemGeneratorPas.pseudo) |
 | 38 | Package-pricing source | Same package pricing | [SubProblemGeneratorPas](../pseudocode/SubProblemGeneratorPas.pseudo) |
 | 39 | Package-pricing sink | Same package pricing | [SubProblemGeneratorPas](../pseudocode/SubProblemGeneratorPas.pseudo) |
@@ -66,4 +66,4 @@ The model is explained in [MODEL.md](MODEL.md), with implementation differences 
 | Branch-and-bound-style integrality | `GeneratingMasterProblem.cs`, `Program.Generating_new_node` | [Branching](../pseudocode/Branching.pseudo) |
 | Numerical experiments | Paper section 4, scenario inputs and figure/table data | [Batch execution and reporting](../pseudocode/BatchDrivers.pseudo) |
 
-The mapping also covers the unnumbered product definition of $w$, the P1 summary, support-state quantifiers and the arc-cost/time-window table. Initialization calls appear in `Program.cs` at lines 851–876; their interfaces are specified in [ArcModel.pseudo](../pseudocode/ArcModel.pseudo).
+The mapping also covers the unnumbered product definition of $w$, the P1 summary, support-state quantifiers and the arc-cost/time-window table. `Program.cs` calls `vrp_time_space_ini` and `vrp_time_space_vis_pas`; their interfaces are specified in [ArcModel.pseudo](../pseudocode/ArcModel.pseudo).

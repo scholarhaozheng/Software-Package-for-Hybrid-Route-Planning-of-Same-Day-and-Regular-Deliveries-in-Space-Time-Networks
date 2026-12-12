@@ -1,4 +1,4 @@
-PURPOSE Provide the historical companion-master entry point for a binary route-pool solve.
+PURPOSE Solve a binary route pool through the companion-master interface.
 INPUT route pool, capacities, node restrictions, input and configuration
 OUTPUT validated FullPlan if found, model objective and restricted-pool solver status
 REFERENCES GeneratingMasterProblemQ.cs; paper nonlinear P2, Eqs. 18-21.

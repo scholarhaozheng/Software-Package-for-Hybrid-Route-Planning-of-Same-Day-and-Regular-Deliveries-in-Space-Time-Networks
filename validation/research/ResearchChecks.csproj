@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <StartupObject>ResearchValidation.EntryPoint</StartupObject>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AssemblyName>ResearchChecks</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\A_B_generator.cs;..\..\Arc.cs" />
+    <Compile Include="..\..\ClassName\ArcID.cs;..\..\ClassName\ArcTime.cs;..\..\ClassName\ArcType.cs" />
+    <Compile Include="..\..\ClassName\BB_info.cs;..\..\ClassName\BB_node.cs" />
+    <Compile Include="..\..\ClassName\IndividualID.cs;..\..\ClassName\IndividualType.cs" />
+    <Compile Include="..\..\ClassName\MasterConstrType.cs;..\..\ClassName\PointType.cs;..\..\ClassName\RouteID.cs" />
+    <Compile Include="..\..\ClassName\SpaceTimeVertex.cs;..\..\ClassName\SpaceTimeVertices.cs" />
+    <Compile Include="..\..\DistinctItemComparer.cs;..\..\DistinctItemComparerSTVs.cs" />
+    <Compile Include="..\..\DynConstrGenerater.cs;..\..\GeneratingMasterProblem.cs;..\..\GeneratingMasterProblemQ.cs" />
+    <Compile Include="..\..\GeneratingSubProblem.cs;..\..\Generating_TS_RS_results.cs;..\..\OrderManager.cs" />
+    <Compile Include="..\..\Point.cs;..\..\Program.cs;..\..\RoadNetwork.cs;..\..\RoadNetworkDy.cs" />
+    <Compile Include="..\..\SubProblemGeneratorPas.cs;..\..\SubProblemGeneratorVeh.cs;..\..\vrp_time_space.cs" />
+    <Compile Include="$(LocalSourceRoot)\zhenghao\String_beads0427.cs" />
+    <Compile Include="$(LocalSourceRoot)\zhenghao\vrp_time_space_ini.cs" />
+    <Compile Include="$(LocalSourceRoot)\zhenghao\vrp_time_space_vis_pas.cs" />
+    <Compile Include="$(LocalSourceRoot)\zhenghao\RoadNetwork_no_vis.cs" />
+    <Compile Include="EntryPoint.cs;ManagedChecks.cs;NativeProbe.cs" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="Gurobi110.NET">
+      <HintPath>$(GurobiAssembly)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="ValidateExternalInputs" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(LocalSourceRoot)' == ''" Text="Set LocalSourceRoot to the original project root containing zhenghao." />
+    <Error Condition="!Exists('$(LocalSourceRoot)\zhenghao\String_beads0427.cs')" Text="The specified local source root does not contain the required auxiliary source files." />
+    <Error Condition="'$(GurobiAssembly)' == '' Or !Exists('$(GurobiAssembly)')" Text="Set GurobiAssembly to an existing Gurobi110.NET.dll." />
+  </Target>
+</Project>

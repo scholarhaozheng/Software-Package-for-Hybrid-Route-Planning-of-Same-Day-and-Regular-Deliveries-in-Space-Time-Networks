@@ -1,6 +1,23 @@
 # Validation results
 
-Test date: **2026-11-28**.
+## C# verification — 2026-12-13
+
+| Check | Result |
+| --- | --- |
+| Research build | 29 repository source files plus four external auxiliary files; .NET Framework 4.7.2 x64; 0 errors, 31 warnings |
+| Managed C# regressions | 31 passed, 0 failed |
+| Gurobi optimization probe | `UNAVAILABLE`: matching native library not found; `-RequireNative` returned exit code 2 |
+| Synthetic examples | Both .NET 10 projects built with 0 errors and 0 warnings; 40 process checks passed |
+| Pseudocode model checks | All 19 checks passed |
+| Source inventory | 29 research files: 9 with implementation changes, 3 with comment-only changes, 17 identical to baseline `866b7446` |
+
+The research checks cover integer tolerances, solver availability guards, column identity, per-fragment cost accounting, order arrival filtering, TS/RS preferences, constructor initialization, committed actions, unused vehicle connectors, pricing coefficients, branch indexes and complete path extraction. The unused-vehicle fixture uses the source's distinct `veh1` and `vehOut1` identifiers. Example cases cover accumulated cost overflow, a finite alternative route and the combined committed-prefix/suffix cost.
+
+The build links four auxiliary files from an external source directory. The [research verification project](research/README.md) records managed checks separately from the native optimization probe. Results are in [research-results.json](research-results.json), the [example test records](../examples/validation/RESULTS.md) and [repository-checks.json](repository-checks.json).
+
+Full research optimization, dynamic-plan transitions and paper experiments were not executed. Model assumptions and implementation scope are described in the [technical notes](../docs/TECHNICAL_NOTES.md).
+
+## Source and example checks — 2026-11-28
 
 | Test | Result |
 | --- | --- |
@@ -31,7 +48,7 @@ The checks cover the synthetic examples, source integrity and documentation cons
 
 In the unsupported-service fixture, the product-only model admits cost **1** without an operating vehicle. The carrier-flow model returns the physically feasible minimum **11**, matching the independent enumeration. The legal segmented-transfer fixture remains feasible.
 
-These are mathematical counterexamples and event-level checks for the specification. They do not execute `.pseudo` files or constitute a solver implementation of the complete method. The C# research code and previously recorded example outputs were not changed. The repository check also passed: 29 baseline C# files, 17 pseudocode modules, all 40 equation mappings and local documentation links.
+These checks evaluate small mathematical models and event transitions; they do not execute `.pseudo` files. The repository check passed for 29 baseline C# files, 17 pseudocode modules, all 40 equation mappings and local documentation links.
 
 ## Run the checks
 

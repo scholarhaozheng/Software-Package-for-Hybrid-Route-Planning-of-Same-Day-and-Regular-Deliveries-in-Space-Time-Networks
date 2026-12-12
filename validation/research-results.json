@@ -1,0 +1,168 @@
+{
+  "managed": {
+    "passed": 31,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "name": "integral_weight_tolerance",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "binary_service_tolerance",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "incumbent_guards_without_model",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "fragment_cost_does_not_subtract_prior_service",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "fragment_cost_rejects_invalid_values",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "arrivals_scan_all_unsorted_orders",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "arrivals_preserve_existing_order_data",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "order_preferences_reject_missing_or_invalid_flags",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "order_preferences_accept_complete_new_order",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "equal_cost_columns_keep_distinct_identity",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "exploration_limit_validation",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "dynamic_inflight_arc_is_committed",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "dynamic_arc_matching_uses_full_identity",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "dynamic_unused_vehicle_connector_stays_available",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "dynamic_bookkeeping_requires_physical_prefix",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "dynamic_positive_duration_actions_freeze",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "dynamic_constructor_initializes_virtual_points",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "order_constructor_accepts_reordered_layers",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "order_constructor_rejects_missing_layers",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "package_duals_are_per_arc_and_owner",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "package_expression_keeps_both_arc_coefficients",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "package_coverage_applies_only_to_service_arc",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "package_dual_families_are_independent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "vehicle_branch_uses_pair_domain_not_arc_position",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "vehicle_branch_rejects_invalid_index",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "vehicle_branch_rejects_owner_or_value_mismatch",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "path_accepts_single_source_sink_chain",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "path_rejects_connected_zero_duration_cycle",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "path_rejects_disconnected_zero_duration_cycle",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "path_rejects_branching_and_reverse_time",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "path_accepts_acyclic_same_time_transition",
+      "passed": true,
+      "detail": ""
+    }
+  ],
+  "native": {
+    "status": "UNAVAILABLE",
+    "detail": "native_library_not_found"
+  },
+  "date": "2026-12-13"
+}

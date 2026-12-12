@@ -10,7 +10,7 @@ using OptimizationIntegrationSystem.zhenghao.ClassName;
 
 namespace OptimizationIntegrationSystem.zhenghao
 {
-    public class RoadNetwork//class下面的内容没有动作和先后顺序，function里面有动作
+    public class RoadNetwork
     {
         public int tsTime;
         public int opTime;
@@ -55,7 +55,6 @@ namespace OptimizationIntegrationSystem.zhenghao
             individualTypeList.Add(pasUp);
             individualTypeList.Add(pasDown);
             individualTypeList.Add(veh);
-            //this.individualTypeList = individualTypeList; 如果我在构造器里面声明一个新的，我就需要this.XX=XX
             arcTypesList = new List<ArcType>();
             typeTravel = "travel";
             typeDwell = "dwell";
@@ -145,7 +144,7 @@ namespace OptimizationIntegrationSystem.zhenghao
             foreach (IndividualType individualType in individualTypeList)
             {
                 //乘客+
-                if (individualType.ToString() == pasUp.ToString())//这里其实不tostring也可以
+                if (individualType.ToString() == pasUp.ToString())
                 {
                     Dictionary<IndividualID, List<SpaceTimeVertex>> DicIDFirstSTV = new Dictionary<IndividualID, List<SpaceTimeVertex>>();
                     Dictionary<IndividualID, List<SpaceTimeVertex>> DicIDSecondSTV = new Dictionary<IndividualID, List<SpaceTimeVertex>>();
@@ -513,8 +512,7 @@ namespace OptimizationIntegrationSystem.zhenghao
                                     }
                                     else if (PointInfo1.Key.UpOrDown.ToString() == "Down" &&
                                         PointInfo1.Key.ToString().Replace("Down", "Up") == indiInfo_KV.Key.ToString())
-                                    {//pasUp不能到DpasDown 可以到pasDown吗？不可以，首先如果不换乘的话应该在PasUp换乘，如果换乘，都到了下车点了来不及换乘了：
-                                     ////也未必，可以换乘到其他车辆上等着自己的下车时间窗
+                                    {// Exclude the post-delivery state from this pickup-side end family.
                                         iterNum = 2;
                                     }
                                     else
@@ -551,11 +549,8 @@ namespace OptimizationIntegrationSystem.zhenghao
                                             }
                                         }
                                         spaceVertices.Add(coorPoint1);
-                                        //上车、换乘、下车这三件事的顺序应该如何分配？先下后上，上车后换乘？
-                                        //先下后上，然后换乘的下车，然后换乘的上车。
-                                        //是否是既可以从DpasDown1 end，也可以从pasDown1 end：是的，也可以从Opasdown end
-                                        //先下车再换乘还是先换乘再下车？先换乘再下车的话，就可以直接连接到pasDown1，先下车再换乘就是连接到
-                                        //从道理上来讲，也可以从非Dend，也许先换乘之后才会到下车时间窗呢
+                                        // Transfer end arcs connect the selected package state to TsD.
+                                        // TODO: Check handling order for transfers before the delivery window.
                                         spaceVertices.Add(pointTsD);
                                         ArcID arcID = chosenInDi_ID.ToString() + arcType.ToString() + coorPoint1.individualID.ToString();
                                         arcID.arcSpaceVertices = spaceVertices;
@@ -1442,7 +1437,7 @@ namespace OptimizationIntegrationSystem.zhenghao
                                             if (chosenInDi_ID.ToString().Contains("visvehpasDown") &&
                                                 coorPoint1.individualID.ToString().Contains("visvehOutpasDown"))
                                             {
-                                                //从其他点走的话pasDown的TsTime是1，记得+1???好像+1就不对了
+                                                // TODO: Verify the transfer-time offset for arrivals from other points.
                                                 GeneratingTravellingCost(coorPoint2, indiInfo_KV.Value[0].point.individualID.if_vis_veh_then_the_other_half, out List<Point> spaceVertices1, out double value1, out int distance11, out from_out_to_this_point);
                                                 GeneratingTravellingCost(coorPoint2, indiInfo_KV.Value[0].point, out List<Point> DumpspaceVertices, out double Dumpvalue, out int distance1, out from_this_point_to_end); 
                                                 lower_limit = indiInfo_KV.Value[0].timeWindow.lowerLimit + opTime + from_out_to_this_point + 1; // Y_visvehpasDown1_t_08_tt_08_travel_i_visvehOutpasDown1_j_pasUp2

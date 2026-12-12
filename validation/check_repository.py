@@ -20,14 +20,25 @@ def git(*args):
     result = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, check=True)
     return result.stdout
 
-public_cs = [p for p in git("ls-tree", "-r", "--name-only", "866b7446").decode().splitlines() if p.endswith(".cs")]
+maintenance = json.loads((ROOT / "validation/source-maintenance.json").read_text(encoding="utf-8"))
+baseline = maintenance["baseline"]
+maintained = maintenance["maintained_files"]
+public_cs = [p for p in git("ls-tree", "-r", "--name-only", baseline).decode().splitlines() if p.endswith(".cs")]
+check(set(maintained).issubset(public_cs), "Maintenance manifest contains a non-baseline source")
+check(all(isinstance(reason, str) and reason.strip() for reason in maintained.values()),
+      "Every maintained source must have a reason")
+modified_cs = []
 for relative in public_cs:
-    original = git("show", "866b7446:" + relative)
+    original = git("show", baseline + ":" + relative)
     actual = (ROOT / relative).read_bytes()
-    check(actual == original, "Public source changed: " + relative)
+    if actual != original:
+        modified_cs.append(relative)
+    if relative not in maintained:
+        check(actual == original, "Undeclared research source change: " + relative)
+check(set(modified_cs) == set(maintained), "Maintenance manifest differs from the changed baseline sources")
 
 research_cs = {p.relative_to(ROOT).as_posix() for p in ROOT.rglob("*.cs")
-               if not any(part in {"examples", ".git", "bin", "obj"} for part in p.relative_to(ROOT).parts)}
+               if not any(part in {"examples", "validation", "artifacts", ".git", "bin", "obj"} for part in p.relative_to(ROOT).parts)}
 check(research_cs == set(public_cs), "Research source differs from the baseline file set")
 example_projects = {p.parent.name for p in (ROOT / "examples").glob("[0-9]*/*.csproj")}
 check(example_projects == {"01-space-time", "02-dynamic-update"}, "Unexpected example set")
@@ -77,7 +88,7 @@ def markdown_anchors(path):
 links = 0
 anchors_checked = 0
 for doc in ROOT.rglob("*.md"):
-    if any(part in {".git", "bin", "obj", "tmp"} for part in doc.relative_to(ROOT).parts):
+    if any(part in {".git", "bin", "obj", "tmp", "artifacts"} for part in doc.relative_to(ROOT).parts):
         continue
     content = re.sub(r"```.*?```", "", doc.read_text(encoding="utf-8-sig"), flags=re.S)
     parsed = HtmlLinks()
@@ -111,6 +122,8 @@ check(all(len(line.split("|")) == 6 for line in paper_rows), "Malformed equation
 
 result = {
     "public_csharp_files": len(public_cs),
+    "maintained_research_csharp_files": len(modified_cs),
+    "unchanged_baseline_csharp_files": len(public_cs) - len(modified_cs),
     "source_modules": len(mappings),
     "implementation_modules": len(implemented),
     "specification_only_modules": len(specified),

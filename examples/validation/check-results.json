@@ -340,5 +340,44 @@
       "Initial accepted orders are infeasible"
     ],
     "passed": true
+  },
+  {
+    "check": "space-time accumulated cost overflow",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "route cost exceeds finite range"
+    ],
+    "passed": true
+  },
+  {
+    "check": "dynamic accumulated cost overflow",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "Travel cost exceeds finite range"
+    ],
+    "passed": true
+  },
+  {
+    "check": "dynamic finite alternative to overflowing route",
+    "expectedExit": 0,
+    "actualExit": 0,
+    "expectedOutput": [
+      "2 served orders",
+      "move D->B",
+      "move B->A",
+      "move A->D"
+    ],
+    "passed": true
+  },
+  {
+    "check": "dynamic prefix plus suffix cost overflow",
+    "expectedExit": 1,
+    "actualExit": 1,
+    "expectedOutput": [
+      "full-plan travel cost exceeds finite range"
+    ],
+    "passed": true
   }
 ]

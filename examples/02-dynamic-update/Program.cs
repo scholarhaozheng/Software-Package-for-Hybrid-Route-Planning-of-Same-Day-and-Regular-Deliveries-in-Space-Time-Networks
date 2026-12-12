@@ -36,6 +36,7 @@ return Input.Run(() =>
         }
         else
         {
+            planner.CheckPlan(frozen.Concat(candidate.Steps).ToArray(), candidateOrders);
             acceptCount++;
             accepted.Add(incoming);
             suffix = candidate;
@@ -101,6 +102,7 @@ sealed class Planner
         // Enumerate pickup/delivery sequences that respect precedence.
         // State is copied at each branch so a rejected candidate cannot mutate a plan.
         Plan? best = null;
+        bool costOverflow = false;
         void Search(string site, int at, HashSet<string> hasPicked, HashSet<string> hasDelivered, List<Step> path, double cost)
         {
             if (at > data.Horizon || (best is not null && cost > best.Cost)) return;
@@ -110,7 +112,9 @@ sealed class Planner
                 if (duration > data.Horizon - at) return;
                 var endPath = new List<Step>(path);
                 if (duration > 0) endPath.Add(new("move", site, data.Depot, at, at + duration));
-                var plan = new Plan(endPath.ToArray(), cost + travelCost, at + duration);
+                double totalCost = cost + travelCost;
+                if (!double.IsFinite(totalCost)) { costOverflow = true; return; }
+                var plan = new Plan(endPath.ToArray(), totalCost, at + duration);
                 if (best is null || plan.Cost < best.Cost || (plan.Cost == best.Cost && plan.End < best.End)) best = plan;
                 return;
             }
@@ -135,10 +139,14 @@ sealed class Planner
                 var nextPicked = new HashSet<string>(hasPicked);
                 var nextDelivered = new HashSet<string>(hasDelivered);
                 if (pickup) nextPicked.Add(order.Id); else nextDelivered.Add(order.Id);
-                Search(nextSite, end, nextPicked, nextDelivered, nextPath, cost + travelCost);
+                double nextCost = cost + travelCost;
+                if (!double.IsFinite(nextCost)) { costOverflow = true; continue; }
+                Search(nextSite, end, nextPicked, nextDelivered, nextPath, nextCost);
             }
         }
         Search(start, time, new HashSet<string>(picked), new HashSet<string>(delivered), [], 0);
+        if (best is null && costOverflow)
+            throw new OverflowException("Travel cost exceeds finite range; rescale input costs.");
         return best;
     }
 
@@ -146,13 +154,18 @@ sealed class Planner
     {
         string site = data.Depot;
         int time = 0, load = 0;
+        double travelCost = 0;
         var pickup = new HashSet<string>();
         var delivery = new HashSet<string>();
         foreach (var step in steps)
         {
             Input.Assert(step.From == site && step.Start == time && step.End > step.Start, "route continuity");
             if (step.Kind == "move")
+            {
                 Input.Assert(links[(step.From, step.To)].Duration == step.End - step.Start, "travel duration");
+                travelCost += links[(step.From, step.To)].Cost;
+                Input.Assert(double.IsFinite(travelCost), "full-plan travel cost exceeds finite range");
+            }
             else
             {
                 Input.Assert(step.Kind is "wait" or "pickup" or "delivery", "known step kind");

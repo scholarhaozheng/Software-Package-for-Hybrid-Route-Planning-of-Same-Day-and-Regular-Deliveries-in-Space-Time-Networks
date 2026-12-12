@@ -14,7 +14,7 @@ The modules describe the paper's separate vehicle/package route method, from net
 | [ArcModel](ArcModel.pseudo) | Shared carrier graph, arc model, initial and support solutions |
 | [A_B_generator](A_B_generator.pseudo) | Route extraction, service/arc incidence, costs and pool updates |
 | [GeneratingMasterProblem](GeneratingMasterProblem.pseudo) | Split-route LP with carrier flow and raw row duals |
-| [GeneratingMasterProblemQ](GeneratingMasterProblemQ.pseudo) | Restricted integer-pool solve; historical module name retained |
+| [GeneratingMasterProblemQ](GeneratingMasterProblemQ.pseudo) | Restricted integer-pool solve |
 | [SubProblemGeneratorVeh](SubProblemGeneratorVeh.pseudo) | Separate vehicle pricing |
 | [SubProblemGeneratorPas](SubProblemGeneratorPas.pseudo) | Separate package pricing and supporting routes |
 | [GeneratingSubProblem](GeneratingSubProblem.pseudo) | Pricing dispatch and candidate collection |

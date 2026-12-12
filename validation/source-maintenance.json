@@ -1,0 +1,17 @@
+{
+  "baseline": "866b7446",
+  "maintained_files": {
+    "A_B_generator.cs": "Comment wording; executable code matches the baseline",
+    "RoadNetwork.cs": "Comment wording; executable code matches the baseline",
+    "vrp_time_space.cs": "Comment wording; executable code matches the baseline",
+    "GeneratingMasterProblem.cs": "Relaxation availability, selection tolerances and admissible branch candidates",
+    "GeneratingMasterProblemQ.cs": "Incumbent checks and connector-independent diagnostic output",
+    "GeneratingSubProblem.cs": "Model-local variable indexes and pricing outcome dispatch",
+    "SubProblemGeneratorPas.cs": "Package pricing coefficients, paired unit flow and separate support outcomes",
+    "SubProblemGeneratorVeh.cs": "Inherited vehicle branches and pricing status handling",
+    "Program.cs": "Search status, dynamic model ownership, arrivals and per-epoch reporting",
+    "DynConstrGenerater.cs": "Started-action commitments and constructor initialization",
+    "Generating_TS_RS_results.cs": "Independent case reporting state",
+    "OrderManager.cs": "Stable layer keys and initialized point identifiers"
+  }
+}

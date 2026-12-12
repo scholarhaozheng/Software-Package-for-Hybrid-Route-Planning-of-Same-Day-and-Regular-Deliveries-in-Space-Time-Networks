@@ -20,4 +20,6 @@ C# modules are located at the repository root and in `ClassName/`. The table lin
 
 `Program.Main` also calls the batch driver `String_beads0427`, which is absent from the source collection. The [batch specification](../pseudocode/BatchDrivers.pseudo) defines case selection, execution and output records. The [examples](../examples/README.md) provide project files and synthetic inputs for their two applications.
 
+The [research verification project](../validation/research/ResearchChecks.csproj) links four classes from the original source tree: `vrp_time_space_ini`, `vrp_time_space_vis_pas`, `String_beads0427` and `RoadNetwork_no_vis`. [source-maintenance.json](../validation/source-maintenance.json) lists files modified from baseline `866b7446`; the repository check compares the remaining files byte for byte.
+
 The [module index](../specs/SOURCE_MODULES.csv) lists C# paths and their associated specifications. A blank repository path identifies an initialization interface available as pseudocode.

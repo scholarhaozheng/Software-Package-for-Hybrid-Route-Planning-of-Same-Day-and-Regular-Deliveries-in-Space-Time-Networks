@@ -51,6 +51,9 @@ namespace OptimizationIntegrationSystem.zhenghao
         List<SpaceTimeVertices> ListSpaceTimeVertices;
         List<RouteID> vehRID_list;
         BB_node BB_node_processing;
+        // Completion status for the current vehicle and package pricing models.
+        public bool PricingComplete { get; private set; }
+        const double ReducedCostTolerance = 1e-6;
         public GeneratingSubProblem(GRBModel myModel,
             Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, Dictionary<ArcID, Dictionary<ArcTime, Arc>>>>> arcDic,
             Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, List<Arc>>>> arcDicIndiTypeIDArcType,
@@ -94,7 +97,6 @@ namespace OptimizationIntegrationSystem.zhenghao
             individualTypeList.Add(veh);
             pasTypeList.Add(pasUp);
             pasTypeList.Add(pasDown);
-            //this.individualTypeList = individualTypeList; 如果我在构造器里面声明一个新的，我就需要this.XX=XX
             arcTypesList = new List<ArcType>();
             typeTravel = "travel";
             typeDwell = "dwell";
@@ -135,6 +137,7 @@ namespace OptimizationIntegrationSystem.zhenghao
             List<BB_info> veh_BB_info_subpro = BB_node_processing.veh_BB_info_list;
             List<BB_info> pas_BB_info_subpro = BB_node_processing.pas_BB_info_list;
             ZeroOrOne_OneIsOptimal = 1;
+            PricingComplete = true;
             odd_veh_even_pas = this.odd_veh_even_pas;
             odd_veh_even_pas += 1;
             VarYDic_out = new Dictionary<RouteID, Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>>>();
@@ -153,6 +156,9 @@ namespace OptimizationIntegrationSystem.zhenghao
             Dictionary<RouteID, double> aaa = new Dictionary<RouteID, double>();
             foreach (var RID_Arc_KV in DicTypeRID_Arc[veh])
             {
+                // Each pricing model has its own GRBVar indexes.
+                ArcGRBVarY_ID_ijtts = new Dictionary<SpaceTimeVertices, Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>>>();
+                ArcGRBVarYListijtts = new Dictionary<SpaceTimeVertices, Dictionary<IndividualType, List<ArcGRBVar>>>();
                 VarDic_ID_veh = new Dictionary<IndividualID, List<ArcGRBVar>>();
                 RouteID vehRID = RID_Arc_KV.Key;
                 Dictionary<IndividualID, int> CostID_Dic_veh = new Dictionary<IndividualID, int>();
@@ -228,23 +234,35 @@ namespace OptimizationIntegrationSystem.zhenghao
 
                 SubProblemGeneratorVeh subProblemGeneratorVeh = new SubProblemGeneratorVeh(
                     myModel_dy_veh, vehRID, u_dic_A_theta, u_Oth_dic, VarDic_ID_veh, veh, arcDic, DicFirstSpaceTimeVertex, DicSecondSpaceTimeVertex, 
-                    ListSpaceTimeVertices, pasList, DicTypeRID_Arc, ID_sequence_veh_out, veh_BB_info_subpro);
+                    ListSpaceTimeVertices, pasList, DicTypeRID_Arc, ID_sequence_veh_out, veh_BB_info_subpro, DicSpaceTimeVertices);
                 subProblemGeneratorVeh.Generating_Route_Y_veh_arc_ID_Dic(out Dictionary<RouteID, List<Arc>> Route_Y_veh_arc_ID_Dic,
                     out Dictionary<IndividualID, List<ArcGRBVar>> VarY_bar_ID_Dic,
                     out ID_sequence_veh_out,
                     out IndividualID whichVeh);
+                if (subProblemGeneratorVeh.PricingStatus != GRB.Status.OPTIMAL
+                    && subProblemGeneratorVeh.PricingStatus != GRB.Status.INFEASIBLE)
+                    PricingComplete = false;
+                if (!subProblemGeneratorVeh.HasCandidate)
+                {
+                    if (!double.IsNaN(subProblemGeneratorVeh.PricingObjective))
+                        PricingComplete = false;
+                    if (subProblemGeneratorVeh.CandidateRejectionReason != null)
+                        Console.WriteLine("Vehicle pricing candidate rejected: " + subProblemGeneratorVeh.CandidateRejectionReason);
+                    continue;
+                }
                 Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarY_bar_veh =
                     new Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>>();
                 VarY_bar_veh.Add(veh, VarY_bar_ID_Dic);
                 RouteID routeIDveh = Route_Y_veh_arc_ID_Dic.Keys.ToList()[0];
-                Console.WriteLine(routeIDveh.ToString() + "_reduced_cost:" + myModel_dy_veh.ObjVal.ToString());
-                if (myModel_dy_veh.ObjVal < 0)
+                double reducedCost = subProblemGeneratorVeh.PricingObjective;
+                Console.WriteLine(routeIDveh.ToString() + "_reduced_cost:" + reducedCost);
+                if (reducedCost < -ReducedCostTolerance)
                 {
                     ZeroOrOne_OneIsOptimal = 0;
                     Console.WriteLine(routeIDveh.ToString() + " not satisfied!!!");
                     Program.Generating_Sub_Results(myModel_dy_veh, VarY_bar_veh);
                 }
-                aaa.Add(routeIDveh, myModel_dy_veh.ObjVal);
+                aaa.Add(routeIDveh, reducedCost);
                 VarYDic_out.Add(routeIDveh, VarY_bar_veh);
             }
             Console.WriteLine("=================================end: veh sub pro===========================");
@@ -255,6 +273,8 @@ namespace OptimizationIntegrationSystem.zhenghao
 
 
             GRBModel myModel_dy_pas = new GRBModel(myModel);
+            ArcGRBVarY_ID_ijtts = new Dictionary<SpaceTimeVertices, Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>>>();
+            ArcGRBVarYListijtts = new Dictionary<SpaceTimeVertices, Dictionary<IndividualType, List<ArcGRBVar>>>();
             VarDic_ID_veh = new Dictionary<IndividualID, List<ArcGRBVar>>();
 
             foreach (var ID_Arc_KV in arcDic_ID_Veh)
@@ -408,19 +428,31 @@ namespace OptimizationIntegrationSystem.zhenghao
             Console.WriteLine("======================constructing: pas sub pro======================");
             SubProblemGeneratorPas subProblemGeneratorPas = new SubProblemGeneratorPas(myModel_dy_pas, u_dic_A_theta, u_Oth_dic, VarDic_Type_ID_pas, VarDic_ID_veh,ArcGRBVarY_ID_ijtts, ArcGRBVarYListijtts,
                 arcDic, arcDicIndiTypeID,DicFirstSpaceTimeVertex, DicSecondSpaceTimeVertex, DicSpaceTimeVertices, ListSpaceTimeVertices, pasList, DicTypeRID_Arc, arcDicIndiTypeIDArcType, ID_sequence_pas
-                ,pas_BB_info_subpro);
+                ,pas_BB_info_subpro, veh_BB_info_subpro);
             subProblemGeneratorPas.Generating_Route_Y_pas_arc_ID_Dic(out Dictionary<RouteID, Dictionary<IndividualType, List<Arc>>> Route_Y_pas_arc_ID_Dic,
                 out Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarDic_pasType_ID_pas, out ID_sequence_pas);
             Console.WriteLine("============================generating results: pas sub pro solution============================");
             //Program.Generating_Sub_Results(myModel_dy_pas, VarDic_pasType_ID_pas);
-            Console.WriteLine("reduced_cost_pas:" + myModel_dy_pas.ObjVal.ToString());
-            RID_reduced_dic_pas.Add(DicTypeRID_Arc[pasUp].Keys.ToList()[0], myModel_dy_pas.ObjVal);
-            if (myModel_dy_pas.ObjVal < 0)
+            Console.WriteLine("reduced_cost_pas:" + subProblemGeneratorPas.PricingObjective);
+            Console.WriteLine("package_support_cost:" + subProblemGeneratorPas.SupportObjective);
+            if (subProblemGeneratorPas.CandidateRejectionReason != null)
+                Console.WriteLine("Package pricing candidate rejected: " + subProblemGeneratorPas.CandidateRejectionReason);
+            if (subProblemGeneratorPas.PricingStatus != GRB.Status.OPTIMAL
+                && subProblemGeneratorPas.PricingStatus != GRB.Status.INFEASIBLE)
+                PricingComplete = false;
+            if (!double.IsNaN(subProblemGeneratorPas.PricingObjective)
+                && subProblemGeneratorPas.PricingObjective < -ReducedCostTolerance)
             {
                 ZeroOrOne_OneIsOptimal = 0;
             }
-            RouteID routeIDpas = "routeID";
-            VarYDic_out.Add(routeIDpas, VarDic_pasType_ID_pas);
+            if (subProblemGeneratorPas.HasCandidate)
+            {
+                RouteID routeIDpas = "routeID";
+                VarYDic_out.Add(routeIDpas, VarDic_pasType_ID_pas);
+            }
+            else if (!double.IsNaN(subProblemGeneratorPas.PricingObjective))
+                PricingComplete = false; // A priced path has no support incumbent.
+            if (!PricingComplete) ZeroOrOne_OneIsOptimal = 0;
             myModel_dy_pas.Write("result_sub_pas" + ".lp");
 
         }

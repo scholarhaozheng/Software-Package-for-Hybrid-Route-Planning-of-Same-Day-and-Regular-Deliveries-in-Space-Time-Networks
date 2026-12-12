@@ -30,7 +30,7 @@ When a figure in the repository's `assets/figures/` changes, update its matching
 
 ## GitHub Pages
 
-Publishing is configured separately from local preview. These steps do not enable publishing by themselves; deployment status appears in the repository's **Settings → Pages**.
+GitHub Pages settings and deployment status are available under **Settings → Pages**.
 
 1. Commit and push the site files to `main`.
 2. Open **Settings → Pages → Build and deployment**.

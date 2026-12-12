@@ -64,7 +64,6 @@ namespace OptimizationIntegrationSystem.zhenghao
             individualTypeList.Add(veh); 
             pasTypeList.Add(pasUp);
             pasTypeList.Add(pasDown);
-            //this.individualTypeList = individualTypeList; 如果我在构造器里面声明一个新的，我就需要this.XX=XX
             arcTypesList = new List<ArcType>();
             typeTravel = "travel";
             typeDwell = "dwell";
@@ -391,6 +390,11 @@ namespace OptimizationIntegrationSystem.zhenghao
             Console.WriteLine("Master_Results_Q");
             //Program.Generating_Master_Results(myModel_dy_out, VarThetaDic, VarWDic);
             myModel_dy_out.Write("result_masterQ_" + ".lp");
+            if (myModel_dy_out.SolCount == 0)
+            {
+                Console.WriteLine("Companion model has no incumbent; status=" + myModel_dy_out.Status);
+                return;
+            }
             if (myModel_dy_out.Status == GRB.Status.OPTIMAL)
             {
                 Console.WriteLine(myModel_dy_out.ObjVal);
@@ -398,19 +402,12 @@ namespace OptimizationIntegrationSystem.zhenghao
                 {
                     foreach (var RID_theta_KV in TypeRID_theta_KV.Value)
                     {
-                        if (RID_theta_KV.Value.GRBV.X !=0)
+                        if (RID_theta_KV.Value.GRBV.X > GeneratingMasterProblem.SelectionTolerance)
                         {
                             Console.WriteLine(RID_theta_KV.Key);
                             List<Arc> ArcYList = DicTypeRID_Arc[TypeRID_theta_KV.Key][RID_theta_KV.Key];
                             ArcYList = ArcYList.OrderBy(a => (a.timeVertices[1] + a.timeVertices[0])).ToList();
-                            Arc startArc = ArcYList.Where(x => x.arcType.ToString() == "start").ToList()[0];
-                            Arc endArc = ArcYList.Where(x => x.arcType.ToString() == "end").ToList()[0];
-                            int startArc_index = ArcYList.IndexOf(startArc);
-                            int endArc_index = ArcYList.IndexOf(endArc);
-                            ArcYList.RemoveAt(endArc_index);
-                            ArcYList.RemoveAt(startArc_index);
-                            ArcYList.Insert(0, startArc);
-                            ArcYList.Add(endArc);
+                            // Display the selected records without assuming two connectors.
                             foreach (Arc arc in ArcYList)
                             {
                                 Console.WriteLine(arc.arcVarName + " = " + RID_theta_KV.Value.GRBV.X.ToString());

@@ -2,7 +2,7 @@
 
 The `.pseudo` files specify the separate vehicle/package route algorithm. Each module defines its purpose, inputs, outputs, references and procedures. `ASSUMPTIONS` records modeling or algorithm choices; `IMPLEMENTATION` notes describe the relationship to C# routines. Differences are summarized in [technical notes](../docs/TECHNICAL_NOTES.md).
 
-The specification retains the paper's route decomposition and adds explicit carrier continuity, arc support and boundary-state contracts. The carrier-flow rows and their derived pricing coefficients are specified in [MODEL.md](../docs/MODEL.md); they are not a transcription of the paper's product rows or a description of unchanged C# behavior.
+The specification uses the paper's route decomposition with carrier continuity, arc support and boundary-state contracts. [MODEL.md](../docs/MODEL.md) defines the carrier-flow rows and their pricing coefficients and explains how they differ from the paper's product rows. The research C# solver uses the product formulation described in the [technical notes](../docs/TECHNICAL_NOTES.md).
 
 Records and signatures follow [INTERFACES.md](INTERFACES.md). Maps have declared defaults, route records are ordered, and keys are immutable. `REQUIRE` checks a precondition. Solver results contain both termination status and solution availability. Absent objectives and bounds remain unknown.
 

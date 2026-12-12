@@ -26,10 +26,14 @@ dotnet run --project examples/01-space-time/SpaceTime.csproj -- path/to/network.
 dotnet run --project examples/02-dynamic-update/DynamicUpdate.csproj -- path/to/orders.json
 ```
 
-The programs validate the supplied instance and report its actual route counts and
-admission decisions. Order IDs, route counts and accepted/rejected counts may vary.
+The programs report route feasibility and admission decisions for the supplied instance.
 All constructor fields are required; unknown JSON fields, invalid inputs and failed
 route checks produce exit code 1. Successful runs produce exit code 0.
+
+Accumulated costs must remain finite. The dynamic search skips an overflowing
+candidate when a finite alternative exists and reports a numerical-range error
+when it cannot return a finite result. The combined committed prefix and suffix
+is checked before an incoming order is accepted.
 
 The dynamic scheduler enumerates feasible suffixes for the small input case.
 The [paper map](../docs/PAPER_MAP.md) links these concepts to the paper's methods.

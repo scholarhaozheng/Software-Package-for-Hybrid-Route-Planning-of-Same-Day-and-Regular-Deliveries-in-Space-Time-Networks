@@ -106,8 +106,6 @@ namespace OptimizationIntegrationSystem.zhenghao
             pointTsD.pointType = "TsD"; pointO.individualID.individualType = "none"; pointD.individualID.individualType = "none"; pointVO.individualID.individualType = "none"; pointVD.individualID.individualType = "none"; pointTsO.individualID.individualType = "none"; pointTsD.individualID.individualType = "none";
         }
         //Generating_Vars
-        //方案1：list；方案二：dictionary；方案三：建立类
-        //原方案：GRBVar[,,,,]这是数组的意思
 
         public void Generating_Vars_Obj(GRBModel myModel,
             out Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarYDic,
@@ -332,7 +330,7 @@ namespace OptimizationIntegrationSystem.zhenghao
                 Dictionary<IndividualID, List<SpaceTimeVertex>> DicIDSecondSTV = DicSecondSpaceTimeVertex[individualType];
                 Point startPoint = new Point();
                 Point endPoint = new Point();
-                if (individualType == pasUp)//应该是存储路径不一致
+                if (individualType == pasUp)// Select the pickup-side source and sink.
                 {
                     startPoint = pointO;
                     endPoint = pointTsD;
@@ -367,7 +365,7 @@ namespace OptimizationIntegrationSystem.zhenghao
                     foreach (SpaceTimeVertex spaceTimeVertex1 in ListAllSpaceTimeVertex)
                     {
                         //选定i,t
-                        //起点和终点按理说如果不立即出发的话可以dwell，但是好像没给dwell的余地
+                        // TODO: Check source/sink waiting arcs for delayed departure.
                         Point point_I = spaceTimeVertex1.spaceVertex;
                         int arcTimeVertex_T = spaceTimeVertex1.timeVertex;
                         GRBLinExpr constr1FirstY = new GRBLinExpr();
@@ -572,11 +570,11 @@ namespace OptimizationIntegrationSystem.zhenghao
                     List<ArcGRBVar> ArcGRBVarYPasUpList = VarY_TypeIDArc_Dic[pasUp][individualIDUp][typeEnd].Where(
                         t => t.arc.arcID.arcSpaceVertices[0].individualID.ToString() == spaceTimeVertex.spaceVertex.individualID.ToString()
                         && t.arc.timeVertices[1].ToString().Equals(spaceTimeVertex.timeVertex.ToString())
-                        ).ToList();//不知道为什么就是需要这样子写
+                        ).ToList();
                     List<ArcGRBVar> ArcGRBVarYPasDownList = VarY_TypeIDArc_Dic[pasDown][individualIDDown][typeStart].Where(
                         t => t.arc.arcID.arcSpaceVertices[1].individualID.ToString() == spaceTimeVertex.spaceVertex.individualID.ToString() &&
                         t.arc.timeVertices[0].ToString().Equals(spaceTimeVertex.timeVertex.ToString())
-                        ).ToList();//不知道为什么就是需要这样子写
+                        ).ToList();
 
                     if (ArcGRBVarYPasUpList.Count == 0 && ArcGRBVarYPasDownList.Count == 0) { continue; }
                     foreach (ArcGRBVar ArcGRBVarUp in ArcGRBVarYPasUpList)

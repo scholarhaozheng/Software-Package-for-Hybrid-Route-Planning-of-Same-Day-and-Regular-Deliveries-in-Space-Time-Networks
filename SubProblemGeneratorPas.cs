@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -51,6 +51,14 @@ namespace OptimizationIntegrationSystem.zhenghao
         Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, List<Arc>>>> arcDicIndiTypeIDArcType;
         int ID_sequence_pas;
         List<BB_info> pas_BB_info_subpro;
+        List<BB_info> veh_BB_info_subpro;
+        Dictionary<ArcGRBVar, double> pricingArcValues;
+        public int PricingStatus { get; private set; }
+        public double PricingObjective { get; private set; } = double.NaN;
+        public int SupportStatus { get; private set; }
+        public double SupportObjective { get; private set; } = double.NaN;
+        public bool HasCandidate { get; private set; }
+        public string CandidateRejectionReason { get; private set; }
         public SubProblemGeneratorPas(GRBModel myModel, Dictionary<IndividualType, Dictionary<IndividualID, double>> u_dic_A_theta,
             Dictionary<MasterConstrType, Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<SpaceTimeVertices, Dictionary<RouteID, double>>>>> u_Oth_dic,
             Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarDic_Type_ID_pas,
@@ -65,7 +73,8 @@ namespace OptimizationIntegrationSystem.zhenghao
             List<SpaceTimeVertices> ListSpaceTimeVertices,
             List<IndividualID> pasList, Dictionary<IndividualType, Dictionary<RouteID, List<Arc>>> DicTypeRID_Arc,
             Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, List<Arc>>>> arcDicIndiTypeIDArcType,
-            int ID_sequence_pas, List<BB_info> pas_BB_info_subpro)
+            int ID_sequence_pas, List<BB_info> pas_BB_info_subpro,
+            List<BB_info> veh_BB_info_subpro = null)
         {
             this.myModel = myModel;
             this.u_dic_A_theta = u_dic_A_theta;
@@ -93,7 +102,6 @@ namespace OptimizationIntegrationSystem.zhenghao
             individualTypeList.Add(veh);
             pasTypeList.Add(pasUp);
             pasTypeList.Add(pasDown);
-            //this.individualTypeList = individualTypeList; 如果我在构造器里面声明一个新的，我就需要this.XX=XX
             arcTypesList = new List<ArcType>();
             typeTravel = "travel";
             typeDwell = "dwell";
@@ -122,275 +130,110 @@ namespace OptimizationIntegrationSystem.zhenghao
             pointVD.pointType = "VD";
             pointTsD.pointType = "TsD"; pointO.individualID.individualType = "none"; pointD.individualID.individualType = "none"; pointVO.individualID.individualType = "none"; pointVD.individualID.individualType = "none"; pointTsO.individualID.individualType = "none"; pointTsD.individualID.individualType = "none";
             this.pas_BB_info_subpro = pas_BB_info_subpro;
+            this.veh_BB_info_subpro = veh_BB_info_subpro ?? new List<BB_info>();
         }
 
         public void Generating_Sub_Problem_Var_Obj(out GRBModel myModel_dy_out)
         {
             myModel_dy_out = this.myModel;
-            GRBQuadExpr expr_sub_pas = new GRBQuadExpr();
-            MasterConstrType masterConstrType_w_al_theta_constr = "w_al_theta_constr";
-            Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<SpaceTimeVertices, Dictionary<RouteID, double>>>> u_dic_w_a_theta_pas = u_Oth_dic[masterConstrType_w_al_theta_constr];
-            MasterConstrType masterConstrType_constr_sum_bq_dq_x_dl_w_1_constr = "constr_sum_bq_dq_x_dl_w_1_constr";
-            Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<SpaceTimeVertices, Dictionary<RouteID, double>>>> u_dic_w_a_b_theta_pas = u_Oth_dic[masterConstrType_constr_sum_bq_dq_x_dl_w_1_constr];
-            foreach (var typeRID_ListVar_KV in VarDic_Type_ID_pas)
+            GRBLinExpr objective = new GRBLinExpr();
+            // The retained master stores both product rows in >= form:
+            // packageUse - W >= 0; W - packageUse - vehicleUse >= -1.
+            // Thus c - A^T Pi contributes -Pi[first] + Pi[second] per package arc.
+            foreach (var typeRoutes in VarDic_Type_ID_pas)
             {
-                GRBQuadExpr expr_sub_pas_half = new GRBQuadExpr();
-                IndividualType pasType = typeRID_ListVar_KV.Key;
-                if (pasType==veh)
+                IndividualType type = typeRoutes.Key;
+                if (type == veh) continue;
+                foreach (var ownerRoute in typeRoutes.Value)
                 {
-                    continue;
+                    IndividualID owner = ownerRoute.Key;
+                    foreach (ArcGRBVar arcVar in ownerRoute.Value)
+                    {
+                        double coefficient = PackageArcReducedCost(type, owner, arcVar.arc, u_dic_A_theta, u_Oth_dic);
+                        objective += coefficient * arcVar.GRBV;
+                    }
                 }
-                foreach (var ID_Y_KV in typeRID_ListVar_KV.Value)
-                {
-                    List<ArcGRBVar> arcYList = ID_Y_KV.Value;
-                    foreach (ArcGRBVar arcGRBVar in ID_Y_KV.Value)
-                    {
-                        expr_sub_pas_half += arcGRBVar.GRBV * arcGRBVar.arc.value;
-                    }
-                    GRBLinExpr sum_u_Y_A_theta = new GRBLinExpr();
-                    foreach (IndividualID individualIDpas in pasList)
-                    {
-                        if (individualIDpas.ToString().Contains(typeRID_ListVar_KV.Key.ToString()))
-                        {
-                            GRBLinExpr sumY_pas = new GRBLinExpr();
-                            foreach (ArcGRBVar arcGRBVar in arcYList)
-                            {
-                                if (pasType == pasUp)
-                                {
-                                    if (arcGRBVar.arc.SpaceTimeVertex2.spaceVertex.individualID.ToString() == "O" + individualIDpas.ToString() &&
-                                        arcGRBVar.arc.SpaceTimeVertex1.spaceVertex.pointType.ToString() == pointO.pointType.ToString())
-                                    {
-                                        sumY_pas += arcGRBVar.GRBV;
-                                    }
-                                }
-                                else
-                                {
-                                    if (arcGRBVar.arc.SpaceTimeVertex1.spaceVertex.individualID.ToString() == "D" + individualIDpas.ToString() &&
-                                        arcGRBVar.arc.SpaceTimeVertex2.spaceVertex.pointType.ToString() == pointD.pointType.ToString())
-                                    {
-                                        sumY_pas += arcGRBVar.GRBV;
-                                    }
-                                }
-                            }
-                            sum_u_Y_A_theta += sumY_pas * u_dic_A_theta[typeRID_ListVar_KV.Key][individualIDpas];
-                        }
-                    }
-                    expr_sub_pas_half = expr_sub_pas_half - sum_u_Y_A_theta;
-
-                    GRBQuadExpr w_Y_sum_r = new GRBQuadExpr();
-
-                    foreach (var IDSTVRID_u_KV in u_dic_w_a_theta_pas[pasType])
-                    {
-                        IndividualID IndiID = IDSTVRID_u_KV.Key;
-                        GRBQuadExpr w_y_multiple_Y = new GRBQuadExpr();
-                        double w_addedUp = new double();
-                        GRBLinExpr w_addedUp_Y = new GRBLinExpr();
-                        foreach (var STVRID_u_KV in IDSTVRID_u_KV.Value)
-                        {
-                            foreach (var RID_u_KV in STVRID_u_KV.Value)
-                            {
-                                RouteID RID_veh = RID_u_KV.Key;
-                                double w_a_theta_u_value = STVRID_u_KV.Value[RID_veh];
-                                double w_a_b_theta_Combined_u_value = u_dic_w_a_b_theta_pas[pasType][IndiID][STVRID_u_KV.Key][RID_veh];
-                                w_addedUp -= w_a_theta_u_value;
-                                w_addedUp += w_a_b_theta_Combined_u_value;
-                            }
-                            GRBLinExpr y_determinedSTV=new GRBLinExpr();
-                            int y_determinedSTV_num = 0;
-                            foreach (var ID_ListVar in VarDic_Type_ID_pas[pasType])
-                            {
-                                ArcGRBVar y_determinedSTV_ = VarDic_Type_ID_pas[pasType][ID_ListVar.Key].Find(x => x.arc.spaceTimeVertices == STVRID_u_KV.Key);
-                                if (y_determinedSTV_ == null)
-                                {
-                                    y_determinedSTV = 0;
-                                }
-                                else
-                                {
-                                    y_determinedSTV += y_determinedSTV_.GRBV;
-                                    y_determinedSTV_num = y_determinedSTV_num + 1;
-                                }
-                            }
-                            w_addedUp_Y = w_addedUp * y_determinedSTV;
-                            if (w_addedUp!=0)
-                            {
-
-                            }
-                        }
-                        GRBLinExpr Y_addedUp = new GRBLinExpr();
-                        int Y_addedUp_num = 0;
-                        foreach (var TypeID_Y_KV in VarDic_Type_ID_pas)
-                        {
-                            foreach (var ID_Y_out_KV in TypeID_Y_KV.Value)
-                            {
-                                List<ArcGRBVar> ArcGRBVarList = ID_Y_out_KV.Value;
-                                foreach (ArcGRBVar varY in ArcGRBVarList)
-                                {
-                                    if (pasType==pasUp)
-                                    {
-                                        if (varY.arc.SpaceTimeVertex2.spaceVertex.individualID.ToString() == "O"+ IndiID.ToString() &&
-                                            varY.arc.SpaceTimeVertex1.spaceVertex.pointType.ToString() == pointO.pointType.ToString())
-                                        {
-                                            Y_addedUp += varY.GRBV;
-                                            Y_addedUp_num += 1;
-                                        }
-                                    }
-                                    else
-                                    {
-                                        if (varY.arc.SpaceTimeVertex1.spaceVertex.individualID.ToString() == "D" + IndiID.ToString() &&
-                                            varY.arc.SpaceTimeVertex2.spaceVertex.pointType.ToString() == pointD.pointType.ToString())
-                                        {
-                                            Y_addedUp += varY.GRBV;
-                                            Y_addedUp_num += 1;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        w_y_multiple_Y = w_addedUp_Y * Y_addedUp;
-                        //myModel_dy_out.AddQConstr(w_y_multiple_Y, GRB.LESS_EQUAL, 1000000, "SEE_whereIsQuad" + IndiID.ToString());
-                        w_Y_sum_r += w_y_multiple_Y;
-                    }
-                    expr_sub_pas_half += w_Y_sum_r;
-                }
-                expr_sub_pas+= expr_sub_pas_half;
             }
-            myModel_dy_out.SetObjective(expr_sub_pas, GRB.MINIMIZE);
+            // The flow constraints select exactly one complete order. Its service
+            // indicator is one; every unselected owner's arc is zero.
+            myModel_dy_out.SetObjective(objective, GRB.MINIMIZE);
         }
-
+        internal static double PackageArcReducedCost(IndividualType type, IndividualID owner, Arc arc,
+            Dictionary<IndividualType, Dictionary<IndividualID, double>> coverageDuals,
+            Dictionary<MasterConstrType, Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<SpaceTimeVertices, Dictionary<RouteID, double>>>>> rowDuals)
+        {
+            double coefficient = arc.value;
+            bool coverageArc = type.ToString() == "pasUp"
+                ? arc.SpaceTimeVertex1.spaceVertex.pointType.ToString() == "O"
+                  && arc.SpaceTimeVertex2.spaceVertex.individualID.ToString() == "O" + owner
+                : arc.SpaceTimeVertex2.spaceVertex.pointType.ToString() == "D"
+                  && arc.SpaceTimeVertex1.spaceVertex.individualID.ToString() == "D" + owner;
+            if (coverageArc) coefficient -= coverageDuals[type][owner];
+            // Look up each family independently: a row may be absent from one family.
+            var packageDuals = rowDuals[(MasterConstrType)"w_b_a_theta_q_0"];
+            var combinedDuals = rowDuals[(MasterConstrType)"constr_sum_bq_dq_x_dl_w_1_constr"];
+            var pair = arc.spaceTimeVertices;
+            if (packageDuals.ContainsKey(type) && packageDuals[type].ContainsKey(owner)
+                && packageDuals[type][owner].ContainsKey(pair))
+                coefficient -= packageDuals[type][owner][pair].Values.Sum();
+            if (combinedDuals.ContainsKey(type) && combinedDuals[type].ContainsKey(owner)
+                && combinedDuals[type][owner].ContainsKey(pair))
+                coefficient += combinedDuals[type][owner][pair].Values.Sum();
+            return coefficient;
+        }
         public GRBModel Generating_Sub_Constr(GRBModel myModel_dy_out, 
             out Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarDic_veh_pas)
         {
-            List<GRBLinExpr> gRBLinExprs;
-            List<GRBQuadExpr> gRBQuadExprs;
-            gRBLinExprs = new List<GRBLinExpr>();
-            gRBQuadExprs = new List<GRBQuadExpr>();
-            ////Y constr
-            Dictionary<IndividualID,Dictionary<int, GRBLinExpr>> DicIDPoint_expr = new Dictionary<IndividualID, Dictionary<int, GRBLinExpr>>();
-            GRBLinExpr constr_pas_added_out_2 = new GRBLinExpr();
-            GRBLinExpr constr_pas_added_back_2 = new GRBLinExpr();
-            foreach (var TypeIDpasY_KV in VarDic_Type_ID_pas)
+            // Jointly minimize over target orders, with one paired r+/r- path.
+            var selectedOrders = new Dictionary<IndividualID, GRBVar>();
+            GRBLinExpr selectedTotal = new GRBLinExpr();
+            foreach (IndividualID owner in VarDic_Type_ID_pas[pasUp].Keys)
             {
-                IndividualType individualType = TypeIDpasY_KV.Key;
-                Dictionary<IndividualID, Dictionary<ArcType, Dictionary<ArcID, Dictionary<ArcTime, Arc>>>> arcDicIndiTypeIDTime = arcDic[individualType];
-                Dictionary<IndividualID, List<SpaceTimeVertex>> DicIDFirstSTV = DicFirstSpaceTimeVertex[individualType];
-                Dictionary<IndividualID, List<SpaceTimeVertex>> DicIDSecondSTV = DicSecondSpaceTimeVertex[individualType];
-                Point startPoint = new Point();
-                Point endPoint = new Point();
-                if (individualType == pasUp)//应该是存储路径不一致
-                {
-                    startPoint = pointO;
-                    endPoint = pointTsD;
-                }
-                else if (individualType == pasDown)
-                {
-                    startPoint = pointTsO;
-                    endPoint = pointD;
-                }
-                else if (individualType == veh)
-                {
-                    startPoint = pointVO;
-                    endPoint = pointVD;
-                }
-                List<Point> startEndPoint = new List<Point>();
-                startEndPoint.Add(startPoint);
-                startEndPoint.Add(endPoint);
-                Dictionary<IndividualID, List<ArcGRBVar>> DicIDVarY = VarDic_Type_ID_pas[individualType];
-                foreach (var ID_ListVarY_KV in DicIDVarY)
-                {
-                    Dictionary<int, GRBLinExpr> DicPoint_expr = new Dictionary<int, GRBLinExpr>();
-                    IndividualID individualID = ID_ListVarY_KV.Key;
-                    List<ArcGRBVar> ArcGRBVarList = ID_ListVarY_KV.Value;
-                    List<ArcGRBVar> processedArcGRBVarList = new List<ArcGRBVar>();
-                    List<SpaceTimeVertex> ListFirstSpaceTimeVertex = DicIDFirstSTV[individualID];
-                    List<SpaceTimeVertex> ListSecondSpaceTimeVertex = DicIDSecondSTV[individualID];
-                    List<SpaceTimeVertex> ListAllSpaceTimeVertex = ListFirstSpaceTimeVertex.Union(ListSecondSpaceTimeVertex).ToList<SpaceTimeVertex>();
-
-                    GRBLinExpr constr1FirstY_start = new GRBLinExpr();
-                    GRBLinExpr constr1SecondY_start = new GRBLinExpr();
-                    GRBLinExpr constr1FirstYSecondY_start = new GRBLinExpr();
-                    GRBLinExpr constr1Z_start = new GRBLinExpr();
-                    GRBLinExpr constr1FirstY_end = new GRBLinExpr();
-                    GRBLinExpr constr1SecondY_end = new GRBLinExpr();
-                    GRBLinExpr constr1FirstYSecondY_end = new GRBLinExpr();
-                    GRBLinExpr constr1Z_end = new GRBLinExpr();
-
-                    foreach (SpaceTimeVertex spaceTimeVertex1 in ListAllSpaceTimeVertex)
-                    {
-                        //选定i,t
-                        //起点和终点按理说如果不立即出发的话可以dwell，但是好像没给dwell的余地
-                        Point point_I = spaceTimeVertex1.spaceVertex;
-                        int arcTimeVertex_T = spaceTimeVertex1.timeVertex;
-                        GRBLinExpr constr1FirstY = new GRBLinExpr();
-                        GRBLinExpr constr1SecondY = new GRBLinExpr();
-                        foreach (ArcGRBVar arcGRBVar2 in ArcGRBVarList)
-                        {
-                            Arc arc2 = arcGRBVar2.arc;
-                            Point point_J_0 = arc2.spaceVertices[0];
-                            if (point_J_0.individualID == point_I.individualID &&
-                                arc2.timeVertices[0] == arcTimeVertex_T)
-                            {
-                                constr1FirstY += arcGRBVar2.GRBV;
-                            }
-                            Point point_J_1 = arc2.spaceVertices[1];
-                            if (point_J_1.individualID == point_I.individualID &&
-                                arc2.timeVertices[1] == arcTimeVertex_T)
-                            {
-                                constr1SecondY += arcGRBVar2.GRBV;
-                            }
-                        }
-                        GRBLinExpr constr1FirstYSecondY = constr1FirstY - constr1SecondY;
-                        if (point_I.pointType == startPoint.pointType)
-                        {
-                            constr1FirstY_start += constr1FirstY;
-                            constr1SecondY_start += constr1SecondY;
-                        }
-                        else if (point_I.pointType == endPoint.pointType)
-                        {
-                            constr1FirstY_end += constr1FirstY;
-                            constr1SecondY_end += constr1SecondY;
-                        }
-                        else
-                        {
-                            myModel_dy_out.AddConstr(constr1FirstYSecondY, GRB.EQUAL, 0, "Constr_Y_bar_flow_balance_IndiID_" + individualID.ToString() + "_" + point_I.individualID.ToString() + "_" + arcTimeVertex_T.ToString());
-                            gRBLinExprs.Add(constr1FirstYSecondY);
-                        }
-                    }
-                    constr1FirstYSecondY_start = constr1FirstY_start - constr1SecondY_start;
-                    constr1FirstYSecondY_end = constr1FirstY_end - constr1SecondY_end;
-                    constr_pas_added_out_2 += constr1FirstYSecondY_start;
-                    constr_pas_added_back_2 += constr1FirstYSecondY_end;
-                    //起始点为1 终止点为0
-                    if (individualType == pasUp)
-                    {
-                        DicPoint_expr.Add(1, constr1FirstYSecondY_start);
-                        DicPoint_expr.Add(0, constr1FirstYSecondY_end);
-                    }
-                    else
-                    {
-                        DicIDPoint_expr[individualID.ToString().Replace("Down", "Up")][1] -= constr1FirstYSecondY_start;
-                        DicIDPoint_expr[individualID.ToString().Replace("Down", "Up")][0] -= constr1FirstYSecondY_end;
-                    }
-                    if (individualType == pasUp)
-                    {
-                        DicIDPoint_expr.Add(individualID, DicPoint_expr);
-                    }
-                }
-
+                IndividualID pairedOwner = owner.ToString().Replace("Up", "Down");
+                if (!VarDic_Type_ID_pas[pasDown].ContainsKey(pairedOwner))
+                    throw new InvalidOperationException("Missing paired delivery fragment for " + owner);
+                GRBVar selected = myModel_dy_out.AddVar(0, 1, 0, GRB.BINARY, "Selected_" + owner);
+                selectedOrders.Add(owner, selected);
+                selectedTotal += selected;
             }
-            foreach (var IDPoint_Y_KV in DicIDPoint_expr)
+            myModel_dy_out.AddConstr(selectedTotal, GRB.EQUAL, 1, "Select_one_complete_order");
+            foreach (var typeRoutes in VarDic_Type_ID_pas)
             {
-                foreach (var Point_Y_KV in IDPoint_Y_KV.Value)
+                IndividualType type = typeRoutes.Key;
+                if (type != pasUp && type != pasDown) continue;
+                Point startPoint = type == pasUp ? pointO : pointTsO;
+                Point endPoint = type == pasUp ? pointTsD : pointD;
+                foreach (var ownerRoute in typeRoutes.Value)
                 {
-                    int StartEnd = Point_Y_KV.Key;
-                    GRBLinExpr a_completed_pas_route = Point_Y_KV.Value;
-                    myModel_dy_out.AddConstr(a_completed_pas_route, GRB.EQUAL, 0, "Constr_a_completed_pas_route" + IDPoint_Y_KV.Key.ToString() + "_" + StartEnd.ToString());
+                    IndividualID owner = ownerRoute.Key;
+                    IndividualID parent = type == pasUp ? owner : (IndividualID)owner.ToString().Replace("Down", "Up");
+                    if (!selectedOrders.ContainsKey(parent))
+                        throw new InvalidOperationException("Missing paired pickup fragment for " + owner);
+                    GRBVar selected = selectedOrders[parent];
+                    GRBLinExpr sourceFlow = new GRBLinExpr();
+                    GRBLinExpr sinkFlow = new GRBLinExpr();
+                    var vertices = DicFirstSpaceTimeVertex[type][owner]
+                        .Union(DicSecondSpaceTimeVertex[type][owner]);
+                    foreach (SpaceTimeVertex vertex in vertices)
+                    {
+                        GRBLinExpr balance = new GRBLinExpr();
+                        foreach (ArcGRBVar arcVar in ownerRoute.Value)
+                        {
+                            if (arcVar.arc.SpaceTimeVertex1.Equals(vertex)) balance += arcVar.GRBV;
+                            if (arcVar.arc.SpaceTimeVertex2.Equals(vertex)) balance -= arcVar.GRBV;
+                        }
+                        if (vertex.spaceVertex.pointType == startPoint.pointType) sourceFlow += balance;
+                        else if (vertex.spaceVertex.pointType == endPoint.pointType) sinkFlow += balance;
+                        else myModel_dy_out.AddConstr(balance, GRB.EQUAL, 0,
+                            "Package_balance_" + owner + "_" + vertex.spaceVertex.individualID + "_" + vertex.timeVertex);
+                    }
+                    myModel_dy_out.AddConstr(sourceFlow - selected, GRB.EQUAL, 0, "Package_source_" + owner);
+                    myModel_dy_out.AddConstr(sinkFlow + selected, GRB.EQUAL, 0, "Package_sink_" + owner);
+                    foreach (ArcGRBVar arcVar in ownerRoute.Value)
+                        myModel_dy_out.AddConstr(arcVar.GRBV - selected, GRB.LESS_EQUAL, 0,
+                            "Package_activation_" + arcVar.arc.arcVarName);
                 }
             }
-
-            //myModel_dy_out.AddConstr(constr_pas_added_out_2, GRB.EQUAL, 2, "Constr_Y_bar_pas_added_out_2_");
-            //myModel_dy_out.AddConstr(constr_pas_added_back_2, GRB.EQUAL, -2, "Constr_Y_bar_pas_added_2_back");
-            myModel_dy_out.AddConstr(constr_pas_added_back_2- constr_pas_added_back_2, GRB.EQUAL, 0, "Constr_Y_bar_pas_out_equals_back");
-
             //PasUp与PasDown的首尾相接约束
             Dictionary<IndividualID, Dictionary<ArcType, List<Arc>>> arcDicPasUpTypeIDTime = arcDicIndiTypeIDArcType[pasUp];
             Dictionary<IndividualID, Dictionary<ArcType, List<Arc>>> arcDicPasDownTypeIDTime = arcDicIndiTypeIDArcType[pasDown];
@@ -426,11 +269,11 @@ namespace OptimizationIntegrationSystem.zhenghao
                         t => t.arc.arcType.ToString() == typeEnd.ToString()
                         && t.arc.arcID.arcSpaceVertices[0].individualID.ToString() == spaceTimeVertex.spaceVertex.individualID.ToString()
                         && t.arc.timeVertices[1].ToString().Equals(spaceTimeVertex.timeVertex.ToString())
-                        ).ToList();//不知道为什么就是需要这样子写
+                        ).ToList();
                     List<ArcGRBVar> ArcGRBVarYPasDownList = VarYListpasDownindividualID.Where(
                         t => t.arc.arcType.ToString() == typeStart.ToString() &&
                         t.arc.arcID.arcSpaceVertices[1].individualID.ToString() == spaceTimeVertex.spaceVertex.individualID.ToString() &&
-                        t.arc.timeVertices[0].ToString().Equals(spaceTimeVertex.timeVertex.ToString())).ToList();//不知道为什么就是需要这样子写
+                        t.arc.timeVertices[0].ToString().Equals(spaceTimeVertex.timeVertex.ToString())).ToList();
                     if (ArcGRBVarYPasUpList.Count == 0 && ArcGRBVarYPasDownList.Count == 0) { continue; }
                     foreach (ArcGRBVar ArcGRBVarUp in ArcGRBVarYPasUpList)
                     {
@@ -452,31 +295,24 @@ namespace OptimizationIntegrationSystem.zhenghao
             VarDic_veh_pas.Add(veh, VarDic_ID_veh);
             //生成新的字典
             //将原字典打开
-            foreach (var BB_info_pas in pas_BB_info_subpro)
+            foreach (var branch in pas_BB_info_subpro)
             {
-                SpaceTimeVertices STV = DicSpaceTimeVertices[BB_info_pas.BB_indiType][BB_info_pas.BB_indiID][BB_info_pas.BB_type_ID_index];
-                ArcGRBVar Y_var = VarDic_Type_ID_pas[BB_info_pas.BB_indiType][BB_info_pas.BB_indiID][BB_info_pas.BB_type_ID_index];
-                List<ArcGRBVar> arcGRBVarYs_list = VarDic_Type_ID_pas[BB_info_pas.BB_indiType][BB_info_pas.BB_indiID].Where(x => x.arc.arcType.ToString() == "start").ToList();
-                //如果选择了这个乘客则必须经过或不经过这条路径
-                GRBLinExpr Y_branch = new GRBLinExpr();
-                GRBLinExpr Y_start_added = new GRBLinExpr();
-                foreach (ArcGRBVar arc_var in arcGRBVarYs_list)
-                {
-                    Y_start_added += arc_var.GRBV;
-                }
-                if (BB_info_pas.BB_zero_or_one==1)
-                {
-                    Y_branch = Y_var.GRBV - Y_start_added;
-                    myModel_dy_out.AddConstr(Y_branch, GRB.EQUAL, 0, "Y_added_" + Y_var.arc.arcVarName + "_" + BB_info_pas.BB_zero_or_one);
-                }
-                else
-                {
-                    Y_branch = Y_var.GRBV;
-                    myModel_dy_out.AddConstr(Y_branch, GRB.EQUAL, 0, "Y_added_" + Y_var.arc.arcVarName + "_" + BB_info_pas.BB_zero_or_one);
-                }
+                if (branch.BB_zero_or_one != 0 && branch.BB_zero_or_one != 1)
+                    throw new ArgumentException("A package branch value must be zero or one.");
+                var domain = DicSpaceTimeVertices[branch.BB_indiType][branch.BB_indiID];
+                if (branch.BB_type_ID_index < 0 || branch.BB_type_ID_index >= domain.Count)
+                    throw new ArgumentException("Package branch space-time index is outside its domain.");
+                SpaceTimeVertices pair = domain[branch.BB_type_ID_index];
+                var ownerVars = VarDic_Type_ID_pas[branch.BB_indiType][branch.BB_indiID];
+                GRBLinExpr branchUse = new GRBLinExpr();
+                foreach (ArcGRBVar arcVar in ownerVars.Where(x => x.arc.spaceTimeVertices == pair))
+                    branchUse += arcVar.GRBV;
+                IndividualID parent = branch.BB_indiType == pasUp ? branch.BB_indiID
+                    : (IndividualID)branch.BB_indiID.ToString().Replace("Down", "Up");
+                if (branch.BB_zero_or_one == 1) branchUse -= selectedOrders[parent];
+                myModel_dy_out.AddConstr(branchUse, GRB.EQUAL, 0,
+                    "Package_branch_" + branch.BB_indiID + "_" + branch.BB_type_ID_index + "_" + branch.BB_zero_or_one);
             }
-
-
             return myModel_dy_out;
         }
 
@@ -486,11 +322,55 @@ namespace OptimizationIntegrationSystem.zhenghao
             Generating_Sub_Problem_Var_Obj(out GRBModel myModel_dy_out);
             myModel_dy_out = Generating_Sub_Constr(myModel_dy_out,out VarDic_veh_pas);
             myModel_dy_out.Optimize();
-            Program.Generating_Sub_Results(myModel_dy_out, VarDic_veh_pas);
-            Console.WriteLine("============================end: pas sub pro solution============================");
+            PricingStatus = myModel_dy_out.Status;
+            PricingObjective = myModel_dy_out.SolCount > 0 ? myModel_dy_out.ObjVal : double.NaN;
+            SupportStatus = 0;
+            SupportObjective = double.NaN;
+            HasCandidate = false;
+            CandidateRejectionReason = null;
+            if (myModel_dy_out.SolCount == 0) return;
+            pricingArcValues = new Dictionary<ArcGRBVar, double>();
+            foreach (var typeRoutes in VarDic_Type_ID_pas)
+                foreach (var ownerRoute in typeRoutes.Value)
+                    foreach (ArcGRBVar arcVar in ownerRoute.Value)
+                        pricingArcValues.Add(arcVar, arcVar.GRBV.X > 0.5 ? 1.0 : 0.0);
+
+            foreach (var typeRoutes in VarDic_Type_ID_pas)
+                foreach (var ownerRoute in typeRoutes.Value)
+                {
+                    var selected = ownerRoute.Value.Where(value => pricingArcValues[value] == 1)
+                        .Select(value => value.arc).ToList();
+                    if (selected.Count == 0) continue;
+                    string reason;
+                    if (!SubProblemGeneratorVeh.IsSingleSelectedPath(selected,
+                        typeRoutes.Key == pasUp ? "O" : "TsO",
+                        typeRoutes.Key == pasUp ? "TsD" : "D", out reason))
+                    {
+                        CandidateRejectionReason = ownerRoute.Key + ": " + reason;
+                        return;
+                    }
+                }
+
             GeneratingVehRoutes(arcDic, VarDic_veh_pas, ArcGRBVarY_ID_ijtts, myModel_dy_out);
             myModel_dy_out.Optimize();
-            Console.WriteLine("============================end: pas sub pro-visveh solution============================");
+            SupportStatus = myModel_dy_out.Status;
+            if (myModel_dy_out.SolCount > 0)
+            {
+                SupportObjective = myModel_dy_out.ObjVal;
+                HasCandidate = true;
+                foreach (var owner in VarDic_ID_veh)
+                {
+                    string reason;
+                    if (!SubProblemGeneratorVeh.IsSingleSelectedPath(
+                        owner.Value.Where(value => value.GRBV.X > 0.5).Select(value => value.arc),
+                        "VO", "VD", out reason))
+                    {
+                        HasCandidate = false;
+                        CandidateRejectionReason = "Support " + owner.Key + ": " + reason;
+                        break;
+                    }
+                }
+            }
         }
 
         public void Generating_Route_Y_pas_arc_ID_Dic(out Dictionary<RouteID, Dictionary<IndividualType, List<Arc>>> Route_Y_veh_arc_ID_Dic, 
@@ -500,7 +380,13 @@ namespace OptimizationIntegrationSystem.zhenghao
             StartSubProOptimization_pas(out VarDic_Type_ID_pas);
             Route_Y_veh_arc_ID_Dic = new Dictionary<RouteID, Dictionary<IndividualType, List<Arc>>>();
             Dictionary<IndividualType,List<Arc>> chosenArcDic = new Dictionary<IndividualType, List<Arc>>();
-            ID_sequence_pas_out = ID_sequence_pas + 1;
+            ID_sequence_pas_out = ID_sequence_pas;
+            if (!HasCandidate)
+            {
+                VarDic_Type_ID_pas = new Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>>();
+                return;
+            }
+            ID_sequence_pas_out++;
             string whichPas = "";
             foreach (var typeIDListVar_KV in VarDic_Type_ID_pas)
             {
@@ -510,7 +396,7 @@ namespace OptimizationIntegrationSystem.zhenghao
                     List<ArcGRBVar> arcGRBVarY_pas_List = IDListVar_KV.Value;
                     foreach (ArcGRBVar arcGRBVar in arcGRBVarY_pas_List)
                     {
-                        if (arcGRBVar.GRBV.X == 1)
+                        if (arcGRBVar.GRBV.X > 0.5)
                         {
                             chosenArcList.Add(arcGRBVar.arc);
                             if (typeIDListVar_KV.Key!=veh)
@@ -547,13 +433,9 @@ namespace OptimizationIntegrationSystem.zhenghao
                         }
                         else
                         {
-                            if (Y_arcVar.GRBV.X == 1)
-                            {
-                                SpaceTimeVertices STV = Y_arcVar.arc.spaceTimeVertices;
-                                GRBLinExpr pas_arcY_value = new GRBLinExpr();
-                                pas_arcY_value += Y_arcVar.GRBV;
-                                myModel.AddConstr(pas_arcY_value, GRB.EQUAL, 1, "vispas_Y_" + pasID.ToString() + "_i_" + STV.spaceTimeVertex1.spaceVertex.individualID.ToString() + "_j_" + STV.spaceTimeVertex2.spaceVertex.individualID.ToString() + "_t_" + STV.spaceTimeVertex1.timeVertex.ToString() + "_tt_" + STV.spaceTimeVertex2.timeVertex.ToString());
-                            }
+                            // Fix zeros as well as ones: support may not change the priced path.
+                            myModel.AddConstr(Y_arcVar.GRBV, GRB.EQUAL, pricingArcValues[Y_arcVar],
+                                "Fix_priced_" + Y_arcVar.arc.arcVarName);
                         }
                     }
                 }
@@ -573,33 +455,27 @@ namespace OptimizationIntegrationSystem.zhenghao
                     {
                         IndividualID pasID = ID_ListVar_KV.Key;
                         IndividualID visvehID = "visveh" + pasID.ToString();
-                        List<ArcGRBVar> vehID_listVar = STV_type_ID_ListVar.Value[veh][visvehID];
-                        if (ID_ListVar_KV.Value.ToArray().Length == 0 ||
-                            vehID_listVar.ToArray().Length == 0)//这个时空节点是无法被veh访问的
+                        foreach (ArcGRBVar packageArc in ID_ListVar_KV.Value)
                         {
-                            continue;
+                            if (pricingArcValues[packageArc] == 0) continue;
+                            string tailType = packageArc.arc.SpaceTimeVertex1.spaceVertex.pointType.ToString();
+                            string headType = packageArc.arc.SpaceTimeVertex2.spaceVertex.pointType.ToString();
+                            if (tailType == "O" || tailType == "TsO" || headType == "D" || headType == "TsD")
+                                continue; // Artificial package source/sink connectors have no carrier arc.
+                            List<ArcGRBVar> vehicleArcs;
+                            ArcGRBVar supportArc = null;
+                            if (STV_type_ID_ListVar.Value[veh].TryGetValue(visvehID, out vehicleArcs))
+                                supportArc = vehicleArcs.Find(x => packageArc.arc.arcType == typeOper
+                                    ? x.arc.arcType == typeOper : x.arc.arcType != typeOper);
+                            if (supportArc == null)
+                            {
+                                myModel.AddConstr(new GRBLinExpr(), GRB.EQUAL, 1,
+                                    "Missing_support_" + packageArc.arc.arcVarName);
+                                continue;
+                            }
+                            myModel.AddConstr(supportArc.GRBV, GRB.EQUAL, 1,
+                                "Support_" + packageArc.arc.arcVarName);
                         }
-                        ArcGRBVar pas_arcY = ID_ListVar_KV.Value[0];
-                        if (pas_arcY.GRBV.X == 0)
-                        {
-                            continue;
-                        }
-                        //按理说每一个individualID_pas的每一个时空坐标只对应一个arc
-                        //每一个individualID_veh的每一个时空坐标可能会对应两个arc：oper和dwell
-                        GRBLinExpr veh_arcY_value = new GRBLinExpr();
-                        ArcGRBVar veh_arcY;
-                        if (pas_arcY.arc.arcType.ToString() == typeOper.ToString())
-                        {
-                            veh_arcY = vehID_listVar.Find(
-                                t => t.arc.arcType.ToString() == typeOper.ToString());
-                        }
-                        else
-                        {
-                            veh_arcY = vehID_listVar.Find(
-                                t => t.arc.arcType.ToString() != typeOper.ToString());
-                        }
-                        veh_arcY_value += veh_arcY.GRBV;
-                        myModel.AddConstr(veh_arcY_value, GRB.EQUAL, 1, "visveh_Y_" + pasID.ToString() + "_i_" + STV.spaceTimeVertex1.spaceVertex.individualID.ToString() + "_j_" + STV.spaceTimeVertex2.spaceVertex.individualID.ToString() + "_t_" + STV.spaceTimeVertex1.timeVertex.ToString() + "_tt_" + STV.spaceTimeVertex2.timeVertex.ToString());
                     }
                 }
             }
@@ -616,7 +492,7 @@ namespace OptimizationIntegrationSystem.zhenghao
                 Dictionary<IndividualID, List<SpaceTimeVertex>> DicIDSecondSTV = DicSecondSpaceTimeVertex[individualType];
                 Point startPoint = new Point();
                 Point endPoint = new Point();
-                if (individualType == pasUp)//应该是存储路径不一致
+                if (individualType == pasUp)// Select the pickup-side source and sink.
                 {
                     startPoint = pointO;
                     endPoint = pointTsD;
@@ -651,7 +527,7 @@ namespace OptimizationIntegrationSystem.zhenghao
                     foreach (SpaceTimeVertex spaceTimeVertex1 in ListAllSpaceTimeVertex)
                     {
                         //选定i,t
-                        //起点和终点按理说如果不立即出发的话可以dwell，但是好像没给dwell的余地
+                        // TODO: Check source/sink waiting arcs for delayed departure.
                         Point point_I = spaceTimeVertex1.spaceVertex;
                         int arcTimeVertex_T = spaceTimeVertex1.timeVertex;
                         GRBLinExpr constr1FirstY = new GRBLinExpr();
@@ -706,6 +582,8 @@ namespace OptimizationIntegrationSystem.zhenghao
                     myModel.AddConstr(constr1FirstYSecondY_end + constr1Z_end, GRB.EQUAL, 0, "Constr1_flow_back_IndiID_" + individualID.ToString() + "_" + endPoint.individualID.ToString());
                 }
             }
+            SubProblemGeneratorVeh.ApplyVehicleBranches(myModel, VarDic_ID_veh,
+                DicSpaceTimeVertices, veh_BB_info_subpro);
         }
     }
 }

@@ -3,7 +3,7 @@ INPUT route pool with fixed CarrierGraph, physical capacities, node and variable
 OUTPUT MasterResult with route weights, carrier values, raw row duals and solve scope
 REFERENCES Paper Eqs. 18-31; GeneratingMasterProblem.cs; ArcModel carrier specification.
 FORMULATION Uses carrier projection/activation/capacity rows instead of the paper's
-    route-indexed w products. The C# and paper equations are not changed by this file.
+    route-indexed w products.
 
 POOL CONTRACT
     Every vehicle route l has owner k, original cost c_l and action incidence B[l,m].
@@ -90,7 +90,7 @@ PROCEDURE SolveIntegerPool(pool,capacity,node,input,config)
 
 TERMINATION
     Pricing uses the fixed-row matrix coefficients and current raw Pi.
-    Exhausted pricing and full search certification are different claims.
+    Pricing termination alone does not establish full-search optimality.
     If x is integral but f is fractional, try the restricted integer pool.
     Without an admissible route-arc branch, retain that node as unresolved;
         do not mark it integral or export a fractional carrier assignment.

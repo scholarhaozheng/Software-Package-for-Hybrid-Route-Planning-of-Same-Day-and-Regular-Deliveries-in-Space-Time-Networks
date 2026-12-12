@@ -1,6 +1,6 @@
 # Example validation
 
-Run date: 2026-11-28. Environment: Windows 10 x64, .NET SDK 10.0.300,
+Run date: 2026-12-13. Environment: Windows 10 x64, .NET SDK 10.0.300,
 .NET runtime 10.0.8. Inputs: synthetic cases supplied with the examples.
 
 | Check | Result |
@@ -11,6 +11,7 @@ Run date: 2026-11-28. Environment: Windows 10 x64, .NET SDK 10.0.300,
 | Commitment boundaries | Updates at time zero, during travel, during pickup/delivery service and after return passed |
 | Service and capacity | Early pickup, late delivery, invalid layers, insufficient capacity and oversized exclusive orders rejected |
 | Input and time limits | Missing fields/arcs/links, duplicate or future orders, negative cost/time, nonpositive durations and return-horizon violations rejected |
+| Accumulated cost | Non-finite route and full-plan totals rejected; a finite alternative remains usable when another route overflows |
 
 Outputs:
 
@@ -19,7 +20,9 @@ Outputs:
 - [Process-check results](check-results.json)
 - [Machine-readable summary](summary.json)
 
-Run the 36 process-level checks with:
+Both projects built with zero warnings and zero errors. All 40 process-level checks passed.
+
+Run the checks with:
 
 ```powershell
 pwsh -File examples/verify.ps1

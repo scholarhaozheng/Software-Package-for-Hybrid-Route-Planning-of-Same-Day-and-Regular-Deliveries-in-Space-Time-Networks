@@ -20,7 +20,7 @@ namespace OptimizationIntegrationSystem.zhenghao
     internal static class Program
     {
         /// <summary>
-        /// The main entry point for the application.
+        /// Copies an object through XML serialization.
         /// </summary>
         [STAThread]
 
@@ -59,6 +59,81 @@ namespace OptimizationIntegrationSystem.zhenghao
             formatter.Serialize(memoryStream, obj);
             memoryStream.Position = 0;
             return formatter.Deserialize(memoryStream);
+        }
+
+        public static bool HasIncumbent(GRBModel model)
+        {
+            return model != null && model.SolCount > 0;
+        }
+
+        internal static bool CanActivateDynamicModel(GRBModel model)
+        {
+            return HasIncumbent(model) && model.Status == GRB.Status.OPTIMAL;
+        }
+
+        public static void RequireIncumbent(GRBModel model, string operation)
+        {
+            if (!HasIncumbent(model))
+                throw new InvalidOperationException(operation + " requires a solver incumbent.");
+        }
+
+        internal static int BinaryServiceValue(double value, string context)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value) ||
+                Math.Abs(value - Math.Round(value)) > 1e-5 || value < -1e-5 || value > 1 + 1e-5)
+                throw new InvalidOperationException("Nonbinary service value for " + context + ": " + value);
+            return (int)Math.Round(value);
+        }
+
+        internal static int ReadExplorationLimit(string variable, int defaultValue)
+        {
+            string value = Environment.GetEnvironmentVariable(variable);
+            if (string.IsNullOrEmpty(value)) return defaultValue;
+            int limit;
+            if (!int.TryParse(value, out limit) || limit <= 0)
+                throw new ArgumentException(variable + " must be a positive integer.");
+            return limit;
+        }
+
+        internal static HashSet<string> ColumnPoolKeys(Dictionary<IndividualType, Dictionary<RouteID, double>> pool)
+        {
+            return new HashSet<string>(pool.SelectMany(type =>
+                type.Value.Keys.Select(route => type.Key.ToString() + ":" + route.ToString())));
+        }
+
+        internal static Dictionary<IndividualID, List<PointTW>> SelectArrivedOrders(
+            Dictionary<IndividualID, List<PointTW>> arrivals,
+            Dictionary<IndividualID, List<PointTW>> activeOrders, int decisionTime)
+        {
+            var candidateOrders = new Dictionary<IndividualID, List<PointTW>>(activeOrders);
+            foreach (var order in arrivals.Where(item => item.Key.subTime <= decisionTime)
+                .OrderBy(item => item.Key.subTime).ThenBy(item => item.Key.ToString(), StringComparer.Ordinal))
+                if (!candidateOrders.ContainsKey(order.Key)) candidateOrders.Add(order.Key, order.Value);
+            return candidateOrders;
+        }
+
+        internal static double RemoveUnservedPenalty(double objective, double unservedFragments)
+        {
+            if (double.IsNaN(objective) || double.IsInfinity(objective) ||
+                double.IsNaN(unservedFragments) || double.IsInfinity(unservedFragments) || unservedFragments < -1e-5)
+                throw new InvalidOperationException("Invalid objective or unserved-fragment count.");
+            return objective - Math.Max(0, unservedFragments) * 99999;
+        }
+
+        internal static void ValidateOrderPreferences(IEnumerable<IndividualID> pickupOrders,
+            Dictionary<IndividualID, int> transferPreferences, Dictionary<IndividualID, int> sharingPreferences)
+        {
+            if (transferPreferences == null || sharingPreferences == null)
+                throw new ArgumentException("Supply TS and RS preferences for every pickup order.");
+            foreach (IndividualID order in pickupOrders)
+            {
+                int transfer;
+                int sharing;
+                if (!transferPreferences.TryGetValue(order, out transfer) ||
+                    !sharingPreferences.TryGetValue(order, out sharing) ||
+                    (transfer != 0 && transfer != 1) || (sharing != 0 && sharing != 1))
+                    throw new ArgumentException("Supply TS and RS preferences (0 or 1) for pickup order " + order + ".");
+            }
         }
 
         public static T DeepCopyByBin<T>(T obj)
@@ -326,8 +401,8 @@ namespace OptimizationIntegrationSystem.zhenghao
 
 
             List<BB_node> BB_node_list_new = Clone(BB_node_list) as List<BB_node>;
-            BB_node_list_new.Add(BB_node_1);
             BB_node_list_new.Add(BB_node_0);
+            BB_node_list_new.Add(BB_node_1);
 
             return BB_node_list_new;
         }
@@ -823,7 +898,6 @@ namespace OptimizationIntegrationSystem.zhenghao
             coorTWDicVehCor = coorTWDicVehCor.Concat(coordTWDic_visvehCor).ToDictionary(postParK => postParK.Key, PostParV => PostParV.Value);
 
             RoadNetwork roadNetwork = new RoadNetwork(coorTwDicPas_static, coorTWDicVehCor, coorTwDicVeh, tsTime, optime);
-            //这些应该调用的时候放到main里面去
             roadNetwork.GetArc(
             out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, Dictionary<ArcID, Dictionary<ArcTime, Arc>>>>> arcDic,
             out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, List<Arc>>>> arcDicIndiTypeIDArcType,
@@ -856,6 +930,13 @@ namespace OptimizationIntegrationSystem.zhenghao
             out Dictionary<SpaceTimeVertices, Dictionary<IndividualType, List<ArcGRBVar>>> ArcGRBVarYListijtts,
             out Dictionary<IndividualType, List<IndexGRBVar>> VarZDic);
             vrp_time_space_ini.StartIniOptimization(arcDic, VarYDic, ArcGRBVarY_ID_ijtts, ArcGRBVarYListijtts, VarZDic, myModel_sta, out List<IndividualID> pasList);
+            if (!CanActivateDynamicModel(myModel_sta))
+            {
+                Console.WriteLine("Initial solve has no optimal incumbent; status=" + myModel_sta.Status + ".");
+                return;
+            }
+            var initialVarYDic = VarYDic;
+            var initialVarZDic = VarZDic;
             Console.WriteLine("============================generating results: initial solution============================");
             Generating_Results(myModel_sta, VarZDic, VarYDic,
     out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>> Y_typeIDRID_string_dic,
@@ -901,7 +982,7 @@ namespace OptimizationIntegrationSystem.zhenghao
             RouteID IniRIDs = "Ini";
             RouteID vispas = "vis_pas";
             VarYDic_all.Add(IniRIDs, VarYDic);
-            VarYDic_all.Add(vispas, VarYDic_vis_pas);
+            if (HasIncumbent(myModel_vis_pas)) VarYDic_all.Add(vispas, VarYDic_vis_pas);
             foreach (var VarYDic_KV in VarYDic_all)
             {
                 VarYDic = VarYDic_KV.Value;
@@ -923,7 +1004,8 @@ namespace OptimizationIntegrationSystem.zhenghao
                 {
                     ini_or_not = false;
                 }
-                A_B_generator a_B_generator = new A_B_generator(myModel_sta, ID_sequence_veh, ID_sequence_pas, VarYDic, DicFirstSpaceTimeVertex,
+                GRBModel seedModel = vis_pas_or_not ? myModel_vis_pas : myModel_sta;
+                A_B_generator a_B_generator = new A_B_generator(seedModel, ID_sequence_veh, ID_sequence_pas, VarYDic, DicFirstSpaceTimeVertex,
 DicSecondSpaceTimeVertex, DicSpaceTimeVertices, arcDicIndiTypeID, ArcGRBVarY_ID_ijtts, pasList,
 ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTypeRID_Arc_combined_all
 , DicTypeRID_Arc_one_iter, vis_pas_or_not, ini_or_not
@@ -943,12 +1025,14 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
             int iter_num = 0;
             int odd_veh_even_pas = 0;
             List<RouteID> vehRID_list = new List<RouteID>();
-            double soluLB = 99999999;
-            double best_case_solution = 99999999;
-            int bestIter = 0;
+            int maxExploredNodes = ReadExplorationLimit("HYBRID_MAX_EXPLORED_NODES", 100);
+            int maxPricingRoundsPerNode = ReadExplorationLimit("HYBRID_MAX_PRICING_ROUNDS", 100);
+            Console.WriteLine("Restricted exploration limits: nodes=" + maxExploredNodes +
+                ", pricing rounds per node=" + maxPricingRoundsPerNode + ".");
+            Dictionary<int, string> unresolvedNodes = new Dictionary<int, string>();
             int now_sequence = 0;
             int BB_sequence = 0;
-            GRBModel myModel_master;
+            GRBModel myModel_master = null;
             List<BB_node> BB_node_list = new List<BB_node>();
             BB_node BB_node_ini = new BB_node();
             BB_node_ini.BB_sequence = now_sequence;
@@ -967,20 +1051,25 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
 
             BB_node_list.Add(BB_node_ini);
 
-            bool IntOrNot;
-            BB_info BB_info_new;
+            bool IntOrNot = false;
+            BB_info BB_info_new = null;
             Dictionary<int, Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>> Y_string_dic_all = new Dictionary<int, Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>>();
             Dictionary<int, Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>> Y_string_dic_all2 = new Dictionary<int, Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>>();
             Dictionary<int, Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>> Y_timestring_dic_all = new Dictionary<int, Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>>();
             Dictionary<int, Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>> Y_combined_string_dic_all = new Dictionary<int, Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>>();
             Dictionary<int, int> BB_sequence_iter = new Dictionary<int, int>();
             Dictionary<int, double> iter_and_objective = new Dictionary<int, double>();
-            while (now_sequence <= BB_sequence)
+            while (now_sequence < BB_node_list.Count && now_sequence < maxExploredNodes)
             {
                 bool sameOrNot = false;
                 int ZeroOrOne_OneIsOptimal = 0;
+                int pricingRounds = 0;
+                bool pricingComplete = true;
+                bool hasBranchCandidate = false;
+                string stopReason = "open";
+                myModel_master = null;
                 BB_node BB_node_processing = BB_node_list[now_sequence];
-                BB_sequence_iter.Add(now_sequence, iter_num);
+                BB_sequence_iter.Add(now_sequence, iter_num + 1);
                 ADic_all = Clone(BB_node_processing.ADic_all) as Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, double>>>;
                 BDic_all = Clone(BB_node_processing.BDic_all) as Dictionary<IndividualType, Dictionary<SpaceTimeVertices, Dictionary<RouteID, double>>>;
                 ADic_all2 = Clone(BB_node_processing.ADic_all2) as Dictionary<IndividualType, Dictionary<RouteID, Dictionary<IndividualID, double>>>;
@@ -989,13 +1078,15 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
                 DicTypeRID_Arc_all = Clone(BB_node_processing.DicTypeRID_Arc_all) as Dictionary<IndividualType, Dictionary<RouteID, List<Arc>>>;
                 DicTypeRID_Arc_combined_all = Clone(BB_node_processing.DicTypeRID_Arc_combined_all) as Dictionary<IndividualType, Dictionary<RouteID, List<Arc>>>;
                 //DicTypeRID_Arc = Clone(BB_node_processing.DicTypeRID_Arc) as Dictionary<IndividualType, Dictionary<RouteID, List<Arc>>>;
+                try
+                {
                 while (true)
                 {
                     iter_num = iter_num + 1;
                     Console.WriteLine("====================================iter_num:" + iter_num.ToString() + "====================================");
                     DicTypeRID_Arc_one_iter = new Dictionary<IndividualType, Dictionary<RouteID, List<Arc>>>();
 
-                    Dictionary<IndividualType, Dictionary<RouteID, double>> CostDic_all_old = Clone(CostDic_all) as Dictionary<IndividualType, Dictionary<RouteID, double>>;
+                    HashSet<string> previousColumnKeys = ColumnPoolKeys(CostDic_all);
 
                     Console.WriteLine("======================constructing: master problem======================");
                     myModel_master = vrp_time_space_ini.SetIniModel();
@@ -1008,73 +1099,38 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
                     out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>> Y_string_dic2,
                     out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>> Y_timestring_dic,
                     out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>> Y_combined_dic);
+                    hasBranchCandidate = generatingMasterProblem.HasBranchCandidate;
                     Y_string_dic_all.Add(iter_num, Y_string_dic);//第一个iter的结果是inisolution的结果
                     Y_string_dic_all2.Add(iter_num, Y_string_dic2);
                     Y_timestring_dic_all.Add(iter_num, Y_timestring_dic);
                     Y_combined_string_dic_all.Add(iter_num, Y_combined_dic);
-                    if (myModel_master.Status == 2)
+                    if (HasIncumbent(myModel_master))
                     {
                         iter_and_objective.Add(iter_num, myModel_master.ObjVal);
                     }
                     else
                     {
-                        iter_and_objective.Add(iter_num, 999999999);
+                        iter_and_objective.Add(iter_num, double.NaN);
                     }
                     
                     Console.WriteLine("============================generating results: master pro solution============================");
                     myModel_master.Write("result_master_" + FilePath + ".lp");
                     Console.WriteLine("=========================end: master pro solution=========================");
-                    if (ZeroOrOne_OneIsOptimal == 1)
+                    if (myModel_master.Status != GRB.Status.OPTIMAL || !HasIncumbent(myModel_master))
                     {
-                        if (now_sequence == 0)
-                        {
-                            GRBModel myModel_masterQ = vrp_time_space_ini.SetIniModel();
-                            GeneratingMasterProblemQ generatingMasterProblemQ = new GeneratingMasterProblemQ(myModel_masterQ, DicFirstSpaceTimeVertex,
-          DicSecondSpaceTimeVertex, DicSpaceTimeVertices, arcDicIndiTypeID, ArcGRBVarY_ID_ijtts, DicTypeRID_Arc_all);
-                            try
-                            {
-                                generatingMasterProblemQ.StartMasterProOptimization(ADic_all, ADic_all2, BDic_all, BDic_all2, CostDic_all);
-                                myModel_masterQ.Write("result_masterQ_" + FilePath + ".lp");
-                                soluLB = Math.Min(soluLB, myModel_masterQ.ObjVal);
-                                soluLB = 104;
-                            }
-                            catch (GRBException gex)
-                            {
-
-                            }
-                            stopwatch.Stop();
-                            string timeElapsed = "CG time：" + stopwatch.ElapsedTicks;
-                            Console.WriteLine(timeElapsed);
-                        }
-                        GeneratingRoutes(Y_string_dic_all, Y_string_dic_all2, Y_timestring_dic_all, Y_combined_string_dic_all, iter_and_objective, BB_sequence_iter, now_sequence, BB_node_list, arcDicIndiTypeID);
-                        Console.WriteLine("=========================All arcs:=========================");
-                        //Generating_Arcs(DicTypeRID_Arc_combined_all);
-                        //Dictionary<IndividualType, Dictionary<RouteID, List<Arc>>> DicTypeRID_Arc_all_no_pas = Clone(DicTypeRID_Arc_all) as Dictionary<IndividualType, Dictionary<RouteID, List<Arc>>>;
-                        //DicTypeRID_Arc_all_no_pas.Remove("pasUp");
-                        //DicTypeRID_Arc_all_no_pas.Remove("pasDown");
-                        //Generating_Arcs(DicTypeRID_Arc_all_no_pas);
-                        
-                        
+                        stopReason = "restricted_master_status_" + myModel_master.Status;
                         break;
                     }
-                    if (sameOrNot)
+                    if (!pricingComplete || ZeroOrOne_OneIsOptimal == 1 || sameOrNot ||
+                        pricingRounds >= maxPricingRoundsPerNode)
                     {
-                        Console.WriteLine("=========================All arcs:=========================");
-                        GeneratingRoutes(Y_string_dic_all, Y_string_dic_all2, Y_timestring_dic_all, Y_combined_string_dic_all, iter_and_objective, BB_sequence_iter, now_sequence, BB_node_list, arcDicIndiTypeID);
-                        //Generating_Arcs(DicTypeRID_Arc_combined_all);
-                        //Dictionary<IndividualType, Dictionary<RouteID, List<Arc>>> DicTypeRID_Arc_all_no_pas = Clone(DicTypeRID_Arc_all) as Dictionary<IndividualType, Dictionary<RouteID, List<Arc>>>;
-                        //DicTypeRID_Arc_all_no_pas.Remove("pasUp");
-                        //DicTypeRID_Arc_all_no_pas.Remove("pasDown");
-                        //Generating_Arcs(DicTypeRID_Arc_all_no_pas);
+                        stopReason = !pricingComplete ? "pricing_incomplete" :
+                            ZeroOrOne_OneIsOptimal == 1 ? "restricted_pricing_stopped" :
+                            sameOrNot ? "no_new_column_identity" : "pricing_round_limit";
                         break;
                     }
-
-                    if (myModel_master.Status == 2)
+                    if (myModel_master.Status == GRB.Status.OPTIMAL)
                     {
-                        if (best_case_solution > myModel_master.ObjVal)
-                        {
-                            best_case_solution = myModel_master.ObjVal;
-                        }
                         GRBModel myModel_sub = vrp_time_space_ini.SetIniModel();
                         GeneratingSubProblem generatingSubProblem = new GeneratingSubProblem(myModel_sub, arcDic, arcDicIndiTypeIDArcType, DicFirstSpaceTimeVertex, DicSecondSpaceTimeVertex,
                             DicSpaceTimeVertices, arcDicIndiTypeID, ArcGRBVarY_ID_ijtts, u_dic_A_theta, u_Oth_dic, pasList, DicTypeRID_Arc_all,
@@ -1082,6 +1138,8 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
                             , vehRID_list, BB_node_processing
                             );
                         generatingSubProblem.StartSubProOptimization(out VarYDic_all, out ZeroOrOne_OneIsOptimal, out odd_veh_even_pas);
+                        pricingRounds++;
+                        pricingComplete = generatingSubProblem.PricingComplete;
                         myModel_sub.Write("result_sub_" + FilePath + ".lp");
                         foreach (var VarYDic_KV in VarYDic_all)
                         {
@@ -1120,47 +1178,56 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
                           , out DicTypeRID_Arc_one_iter
                           );
                         }
-                        sameOrNot = true;
-                        foreach (var ID_double_KV in CostDic_all)
-                        {
-                            if (!Enumerable.SequenceEqual(ID_double_KV.Value.Values.ToList(), CostDic_all_old[ID_double_KV.Key].Values.ToList()))
-                            {
-                                sameOrNot = false;
-                            }
-                        }
+                        sameOrNot = previousColumnKeys.SetEquals(ColumnPoolKeys(CostDic_all));
                     }
-                    else if (myModel_master.Status == 3)//无解
+                }
+                }
+                catch (Exception exception)
+                {
+                    stopReason = "node_error: " + exception.Message;
+                    hasBranchCandidate = false;
+                }
+
+                // Restricted columns do not certify a node bound or whole-problem infeasibility.
+                BB_node_processing.ADic_all = ADic_all;
+                BB_node_processing.BDic_all = BDic_all;
+                BB_node_processing.ADic_all2 = ADic_all2;
+                BB_node_processing.BDic_all2 = BDic_all2;
+                BB_node_processing.CostDic_all = CostDic_all;
+                BB_node_processing.DicTypeRID_Arc_all = DicTypeRID_Arc_all;
+                BB_node_processing.DicTypeRID_Arc_combined_all = DicTypeRID_Arc_combined_all;
+                BB_node_processing.active1_inactive0 = 1;
+                unresolvedNodes[now_sequence] = stopReason;
+                if (CanActivateDynamicModel(myModel_master))
+                {
+                    Console.WriteLine("Node " + now_sequence + ": restricted candidate objective=" +
+                        myModel_master.ObjVal + ", integral=" + IntOrNot + ", status=open (" + stopReason + ").");
+                }
+                if (CanActivateDynamicModel(myModel_master) && !IntOrNot && hasBranchCandidate)
+                {
+                    try
                     {
-                        break;
-                    }
-                }
-                if (myModel_master.Status == 3)//无解
-                {
-                    now_sequence = now_sequence + 1;
-                }
-                else if (myModel_master.Status == 2 && myModel_master.ObjVal > soluLB)
-                {
-                    now_sequence = now_sequence + 1;
-                }
-                else if (myModel_master.Status == 2 && myModel_master.ObjVal <= soluLB && IntOrNot)
-                {
-                    now_sequence = now_sequence + 1;
-                    soluLB = myModel_master.ObjVal;
-                    bestIter = iter_num;
-                    if (soluLB==best_case_solution)
-                    {
-                        break;
-                    }
-                }
-                else if (myModel_master.Status == 2 && myModel_master.ObjVal <= soluLB && !IntOrNot)
-                {
-                    now_sequence = now_sequence + 1;
-                    ///break;/////////////////////////////////////////
-                    BB_node_list = Generating_new_node(
+                        int nextSequence;
+                        List<BB_node> candidateNodes = Generating_new_node(
                        BB_info_new, BB_node_processing, BB_sequence, BB_node_list, ADic_all, BDic_all, ADic_all2, BDic_all2,
-                       CostDic_all, DicTypeRID_Arc_all, DicTypeRID_Arc_combined_all, DicSpaceTimeVertices,out BB_sequence);
+                        CostDic_all, DicTypeRID_Arc_all, DicTypeRID_Arc_combined_all, DicSpaceTimeVertices, out nextSequence);
+                        BB_node_list = candidateNodes;
+                        BB_sequence = nextSequence;
+                    }
+                    catch (Exception exception)
+                    {
+                        unresolvedNodes[now_sequence] = "branch_error: " + exception.Message;
+                    }
                 }
+                now_sequence++;
             }
+            for (int pending = now_sequence; pending < BB_node_list.Count; pending++)
+                unresolvedNodes[pending] = "node_limit";
+            foreach (var unresolved in unresolvedNodes.OrderBy(item => item.Key))
+                Console.WriteLine("Node " + unresolved.Key + " remains open: " + unresolved.Value + ".");
+            Console.WriteLine("Restricted exploration stopped; unresolved nodes=" + unresolvedNodes.Count + ".");
+            GeneratingRoutes(Y_string_dic_all, Y_string_dic_all2, Y_timestring_dic_all, Y_combined_string_dic_all,
+                iter_and_objective, BB_sequence_iter, Math.Min(now_sequence - 1, BB_node_list.Count - 1), BB_node_list, arcDicIndiTypeID);
 
 
 
@@ -1177,39 +1244,34 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
             GetCoordTWDic_Dy(corfilepath_dy, tWfilepath_dy, individualTypePas, pasNum_Sta, startNumpas, pasNum,
                 out Dictionary<IndividualID, List<PointTW>> coordTWDicPas_dy_all, out coordTWDic_visveh_all, out coordTWDic_visvehCor_all, out int PointNum_dy_all);
 
-            GRBModel myModel_Cmpl = myModel_sta;//GRBModel myModel_Cmpl = new GRBModel(myModel_sta);这样的话model status不等
+            GRBModel myModel_Cmpl = myModel_sta;
+            VarYDic = initialVarYDic;
+            VarZDic = initialVarZDic;
             Dictionary<IndividualType, List<IndexGRBVar>> VarZDic_dy = new Dictionary<IndividualType, List<IndexGRBVar>>();
             Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarYDic_dy = new Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>>();
             Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, List<ArcGRBVar>>>> VarY_TypeIDArc_Dic_dy = new Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, List<ArcGRBVar>>>>();
-            Dictionary<IndividualID, List<PointTW>> coordTWDicPas_dy = new Dictionary<IndividualID, List<PointTW>>(coorTwDicPas_static);//Dictionary<IndividualID, List<PointTW>> coordTWDicPas_Cmpl = coordTWDicPas_dy; 这样写的意思是不是它们两个永远相等
-            int startWhere = 0;
-            int pasPointNum_dy = 2 * pasNum_Sta;
+            Dictionary<IndividualID, List<PointTW>> coordTWDicPas_dy = new Dictionary<IndividualID, List<PointTW>>(coorTwDicPas_static);// Copy the active order map for dynamic updates.
+            int pasPointNum_dy = coordTWDicPas_dy.Count;
 
 
 
             for (int DcT = 5; DcT < 70; DcT = DcT + 5)//DcT 为decision epoch
             {
-                int pasPointNum_dy_new = pasPointNum_dy;
                 int ImT = DcT + 1;
-                Dictionary<IndividualID, List<PointTW>> coordTWDicPas_Cmpl = new Dictionary<IndividualID, List<PointTW>>(coordTWDicPas_dy);
-                for (int cdTW_KV_ID = startWhere; cdTW_KV_ID < coordTWDicPas_dy_all.Count; cdTW_KV_ID++)
-                {
-                    IndividualID individualID = coordTWDicPas_dy_all.Keys.ToList()[cdTW_KV_ID];
-                    if (individualID.subTime > DcT)//此次循环时这个需求还未进入系统
-                    {
-                        break;
-                    }
-                    startWhere = cdTW_KV_ID + 1;
-                    pasPointNum_dy_new += 1;
-                    coordTWDicPas_dy.Add(individualID, coordTWDicPas_dy_all[individualID]);
-                }
-                if (coordTWDicPas_Cmpl.Count == coordTWDicPas_dy.Count)
+                var candidateOrders = SelectArrivedOrders(coordTWDicPas_dy_all, coordTWDicPas_dy, DcT);
+                int pasPointNum_dy_new = candidateOrders.Count;
+                if (pasPointNum_dy_new == pasPointNum_dy)
                 {
                     continue;
                 }
+                GRBModel myModel_dy = null;
+                try
+                {
+                ValidateOrderPreferences(candidateOrders.Keys.Where(order =>
+                    order.ToString().StartsWith("pasUp", StringComparison.Ordinal)), indiID_TS_int, indiID_RS_int);
                 Dictionary<IndividualID, List<PointTW>> coorTWDicVehCor_dy = new Dictionary<IndividualID, List<PointTW>>(coorTWDicVehCor);
                 Dictionary<IndividualID, List<PointTW>> coorTwDicVeh_dy = new Dictionary<IndividualID, List<PointTW>>(coorTwDicVeh);
-                RoadNetwork roadNetwork_dy = new RoadNetwork(coordTWDicPas_dy, coorTWDicVehCor_dy, coorTwDicVeh_dy, tsTime, optime);
+                RoadNetwork roadNetwork_dy = new RoadNetwork(candidateOrders, coorTWDicVehCor_dy, coorTwDicVeh_dy, tsTime, optime);
                 roadNetwork_dy.GetArc(
                 out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, Dictionary<ArcID, Dictionary<ArcTime, Arc>>>>> arcDic_dy,
                 out Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, List<Arc>>>> arcDicIndiTypeIDArcType_dy,
@@ -1221,18 +1283,18 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
                 out List<SpaceTimeVertices> ListSpaceTimeVertices_dy);
                 vrp_time_space vrp_time_space_dy = new vrp_time_space(arcDic_dy, arcDicIndiTypeIDArcType_dy, arcDicIndiTypeID_dy, capacity, DicFirstSpaceTimeVertex_dy, DicSecondSpaceTimeVertex_dy, ListSpaceTimeVertices_dy,
                     indiID_TS_int, indiID_RS_int);
-                GRBModel myModel_dy = vrp_time_space_dy.SetMyModel();
+                myModel_dy = vrp_time_space_dy.SetMyModel();
 
                 vrp_time_space_dy.Generating_Vars_Obj(myModel_dy,
                     out VarYDic_dy,
                     out VarY_TypeIDArc_Dic_dy,
-                    out ArcGRBVarY_ID_ijtts,
-                    out ArcGRBVarYListijtts,
+                    out var candidateArcVarsByOwner,
+                    out var candidateArcVars,
                     out VarZDic_dy,
-                    out Dictionary<IndividualID, Dictionary<IndividualID, IndexGRBVar>> VarZDic_pas_Z);//0808把次序改了一下，Generating_Vars_Obj再加动态约束
+                    out Dictionary<IndividualID, Dictionary<IndividualID, IndexGRBVar>> VarZDic_pas_Z);// Create variables before adding dynamic constraints.
 
                 OrderManager OrderManager1 = new OrderManager(
-                    coordTWDicPas_dy,
+                    candidateOrders,
                     myModel_Cmpl, myModel_dy, DcT, ImT, VarZDic, VarZDic_dy, VarYDic, VarYDic_dy,
                     arcDic, arcDic_dy, arcDicIndiTypeIDArcType_dy, arcDicIndiTypeID_dy, pasPointNum_dy, pasPointNum_dy_new);
 
@@ -1244,8 +1306,9 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
 
                 myModel_dy = DynConstrGenerater1.Generating_Dy_Constr();
 
-                vrp_time_space_dy.StartStaticModelOptimization(arcDic_dy, VarYDic_dy, VarY_TypeIDArc_Dic_dy, ArcGRBVarY_ID_ijtts, ArcGRBVarYListijtts, VarZDic_dy, myModel_dy, out pasList);
-                if (myModel_dy.Status == GRB.Status.OPTIMAL)
+                vrp_time_space_dy.StartStaticModelOptimization(arcDic_dy, VarYDic_dy, VarY_TypeIDArc_Dic_dy,
+                    candidateArcVarsByOwner, candidateArcVars, VarZDic_dy, myModel_dy, out var candidatePasList);
+                if (CanActivateDynamicModel(myModel_dy))
                 {
                     myModel_Cmpl = myModel_dy;
                     VarZDic = VarZDic_dy;
@@ -1258,6 +1321,11 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
                     DicSecondSpaceTimeVertex = DicSecondSpaceTimeVertex_dy;
                     DicSpaceTimeVertices = DicSpaceTimeVertices_dy;
                     ListSpaceTimeVertices = ListSpaceTimeVertices_dy;
+                    ArcGRBVarY_ID_ijtts = candidateArcVarsByOwner;
+                    ArcGRBVarYListijtts = candidateArcVars;
+                    pasList = candidatePasList;
+                    coordTWDicPas_dy = candidateOrders;
+                    pasPointNum_dy = pasPointNum_dy_new;
                     //myModel_Cmpl.Write("result_dy_step_1" + FilePath + ".lp");
                     //GRBConstr gRBConstr = myModel_Cmpl.GetConstrByName("Constr1_flow_balance_IndiID_veh1_DpasDown1_9");
                     //double u_ = gRBConstr.
@@ -1271,11 +1339,19 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
                 }
                 else
                 {
-                    myModel_Cmpl = myModel_dy;
-                    myModel_Cmpl.Write("result_dy_error_" + FilePath + ".lp");
-                    break;
+                    Console.WriteLine("Dynamic epoch " + DcT + ": retained previous plan; candidate status=" +
+                        myModel_dy.Status + ", incumbents=" + myModel_dy.SolCount + ".");
+                    myModel_dy.Write("result_dy_error_" + FilePath + ".lp");
                 }
-                pasPointNum_dy = pasPointNum_dy_new;
+                }
+                catch (Exception exception)
+                {
+                    Console.WriteLine("Dynamic epoch " + DcT + ": retained active plan; " + exception.Message);
+                }
+                finally
+                {
+                    if (myModel_dy != null && !ReferenceEquals(myModel_dy, myModel_Cmpl)) myModel_dy.Dispose();
+                }
 
             }
 
@@ -1314,6 +1390,7 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
          out int served_passengers_all_new,
          out int all_passengers_new,out double total_cost_all_new)
         {
+            RequireIncumbent(myModel, "Analytical reporting");
             served_passengers_all_new = served_passengers_all;
             all_passengers_new = all_passengers;
             total_cost_all_new = total_cost_all;
@@ -1322,7 +1399,8 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
             int A_RACR = 0;
             int A_T_RACR = 0;
             int A_others = 0;
-            double all_passengers_in_this_example_fragment = arcDic["pasUp"].Keys.Count;
+            int all_passengers_in_this_example_fragment = arcDic["pasUp"].Keys.Count;
+            int servedInCurrentFragment = 0;
             Dictionary<IndividualID, double> ServedOrNot = new Dictionary<IndividualID, double>();
             foreach (IndividualID pasUpID in arcDic["pasUp"].Keys)
             {
@@ -1332,11 +1410,24 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
                 foreach (IndexGRBVar indexGRBVarZ in indexGRBVarZ_list)
                 {
                     servedTimes += indexGRBVarZ.GRBV.X;
-                    served_passengers_all_new += (int)Math.Round(indexGRBVarZ.GRBV.X);
                 }
-                ServedOrNot.Add(pasUpID, servedTimes);
+                int served = BinaryServiceValue(servedTimes, pasUpID.ToString());
+                servedInCurrentFragment += served;
+                ServedOrNot.Add(pasUpID, served);
             }
-            double total_cost = myModel.ObjVal - (all_passengers_in_this_example_fragment - served_passengers_all_new) * 99999 * 2;
+            served_passengers_all_new += servedInCurrentFragment;
+            all_passengers_new += all_passengers_in_this_example_fragment;
+            // The arc objective charges each unserved pickup/delivery fragment separately.
+            double unservedFragments = 0;
+            foreach (IndividualType type in new IndividualType[] { "pasUp", "pasDown" })
+                foreach (IndividualID order in arcDic[type].Keys)
+                {
+                    double service = VarZDic["veh"].Where(value => value.IndividualIDPas == order).Sum(value => value.GRBV.X);
+                    BinaryServiceValue(service, order.ToString());
+                    // Subtract the same raw linear penalty used in ObjVal; only service counts are rounded.
+                    unservedFragments += 1 - service;
+                }
+            double total_cost = RemoveUnservedPenalty(myModel.ObjVal, unservedFragments);
             total_cost_all_new += total_cost;
             foreach (IndividualID pasUpID in arcDic["pasUp"].Keys)
             {
@@ -1427,6 +1518,7 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
          Dictionary<string, int> PassengerP_string_int_dic,
          out Dictionary<string, int> PassengerP_string_int_dic_out)
         {
+            RequireIncumbent(myModel, "Passenger proportion reporting");
             PassengerP_string_int_dic_out = Clone(PassengerP_string_int_dic) as Dictionary<string, int>;
             int Taxi = 0;
             int fixed_route_transport = 0;
@@ -1545,8 +1637,9 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
             Y_typeIDRID_string_dic2 = new Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>();
             Y_typeIDRID_timestring_dic = new Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>();
             Y_typeIDRID_combined_string_dic = new Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>();
-            if (myModel_sta.Status == GRB.Status.OPTIMAL)
+            if (HasIncumbent(myModel_sta))
             {
+                Console.WriteLine("Solver result status=" + myModel_sta.Status + ", incumbents=" + myModel_sta.SolCount + ".");
                 foreach (var c in VarZDic)
                 {
                     for (int i = 0; i < c.Value.Count; i++)
@@ -1657,7 +1750,7 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
 
         public static void Generating_Sub_Results(GRBModel myModel_sta, Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarYDic)
         {
-            if (myModel_sta.Status == GRB.Status.OPTIMAL)
+            if (HasIncumbent(myModel_sta))
             {
                 foreach (var c in VarYDic)
                 {
@@ -1961,7 +2054,7 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
                         p2.individualID.O_or_D_or_M_none = "none";
 
                         IndividualID IDvisveh;
-                        if (p1.individualID.ToString().Contains("Up"))//是不是该把冗余的删掉？
+                        if (p1.individualID.ToString().Contains("Up"))
                         {
                             IDvisveh = "visveh" + individualType + "Up" + corV[0];
                             IDvisveh.UpOrDown = "Up";
@@ -2164,7 +2257,7 @@ ADic_all, BDic_all, ADic_all2, BDic_all2, CostDic_all, DicTypeRID_Arc_all, DicTy
             Y_typeIDRID_string_dic2 = new Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>();
             Y_typeIDRID_timestring_dic = new Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>();
             Y_typeIDRID_combined_string_dic = new Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>();
-            if (myModel_dy_out.Status == GRB.Status.OPTIMAL)
+            if (HasIncumbent(myModel_dy_out))
             {
                 foreach (var c in VarThetaDic)
                 {

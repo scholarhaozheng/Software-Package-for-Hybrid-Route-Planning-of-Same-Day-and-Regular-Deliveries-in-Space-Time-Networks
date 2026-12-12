@@ -68,7 +68,7 @@ The computational study considers 30 dynamic cases, with one to 30 new instant o
 | Component | Contents | Entry point |
 | --- | --- | --- |
 | **C# source** | Network, master, pricing, branching and dynamic-update routines | [Source map](docs/SOURCE_MAP.md) |
-| **Algorithm pseudocode** | Procedures and interfaces, including initialization absent from the C# source | [Module index](pseudocode/README.md) |
+| **Algorithm pseudocode** | Procedures and interfaces, including initialization routines not included in this repository | [Module index](pseudocode/README.md) |
 | **Runnable examples** | Small synthetic cases for route feasibility and dynamic updates | [Example guide](examples/README.md) |
 
 The [implementation map](docs/COVERAGE.md) links C# routines to pseudocode; [interfaces](specs/INTERFACES.md) define their shared data structures and inputs and outputs.

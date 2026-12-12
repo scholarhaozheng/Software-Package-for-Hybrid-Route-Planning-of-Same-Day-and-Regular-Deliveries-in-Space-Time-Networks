@@ -61,7 +61,7 @@ and equation 28 limits its sum by the selected vehicle route's capacity. These p
 
 ## Carrier-flow coupling in the specification
 
-The pseudocode keeps separate vehicle and package route pools and supplies the segment-level assignment explicitly. This is a completion of the operational model, not an algebraically equivalent rewrite of equations 13, 21 or 25--28. The original C# files are unchanged.
+The pseudocode keeps separate vehicle and package route pools and supplies the segment-level assignment explicitly. This is a completion of the operational model, not an algebraically equivalent rewrite of equations 13, 21 or 25--28. The research C# uses the product formulation described in the [technical notes](TECHNICAL_NOTES.md).
 
 For each order $r$, a fixed carrier-state graph records its package state, time, handling phase and physical carrier, or a permitted terminal state. An edge $e$ projects onto one original package arc $a(e)$, requires physical vehicle actions $M_e$, and occupies capacity resources indicated by $o_{e,m}$. Carried movement preserves the carrier. A change of carrier requires matching unloading and loading actions at a permitted transfer point and time. Terminal storage is not implicit; supported waiting arcs still require a carrier. The graph includes the unserved choice only when the order may be rejected.
 
@@ -83,7 +83,7 @@ The paper counts each order as one package service unit, so `paper_unit` uses $L
 
 Route and carrier variables are nonnegative in the LP. Unit route choice and carrier flow on the acyclic graph imply their upper bounds; the route LP does not add redundant upper bounds. The integer-pool model makes both route and carrier decisions binary. Integral route choices alone do not establish an integral carrier assignment.
 
-The graph and its row domain come from the complete epoch catalog and remain fixed while columns are added. [ArcModel.pseudo](../pseudocode/ArcModel.pseudo) defines graph construction and the shared rows; [A_B_generator.pseudo](../pseudocode/A_B_generator.pseudo) extracts original-arc incidence. [GeneratingMasterProblem.pseudo](../pseudocode/GeneratingMasterProblem.pseudo) builds the restricted master. The historical `GeneratingMasterProblemQ` filename now denotes the specification's restricted integer-pool solve, rather than a second nonlinear formulation.
+The graph and its row domain come from the complete epoch catalog and remain fixed while columns are added. [ArcModel.pseudo](../pseudocode/ArcModel.pseudo) defines graph construction and the shared rows; [A_B_generator.pseudo](../pseudocode/A_B_generator.pseudo) extracts original-arc incidence. [GeneratingMasterProblem.pseudo](../pseudocode/GeneratingMasterProblem.pseudo) builds the restricted master. `GeneratingMasterProblemQ.pseudo` specifies the restricted integer-pool solve.
 
 ## Pricing, branching and stopping: equations 32--40
 

@@ -256,4 +256,4 @@ PROCEDURE CreateSeedPool(network,input,node=none)
     return pool,{initial,virtual_package:alternateResults,
                  feasiblePlan:best validated complete plan or none}.
     Each nested solve recomputes remaining runtime; failed seed solves retain status.
-    This seed strategy specifies absent initializer interfaces, not existing C# classes.
+    This seed strategy uses the carrier-flow model defined above.

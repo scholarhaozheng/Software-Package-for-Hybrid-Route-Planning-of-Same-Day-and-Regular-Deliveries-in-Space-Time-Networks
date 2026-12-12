@@ -1,8 +1,7 @@
 """Small mathematical counterexamples for the pseudocode contracts.
 
-Run with Python 3; no solver or third-party packages are needed. This evaluates
-finite carrier-flow models and independent physical expectations. It does not
-execute the .pseudo files, validate the research C#, or reproduce paper results.
+Run with Python 3; no solver or third-party packages are needed. The tests evaluate
+finite carrier-flow models and event transitions rather than executing .pseudo files.
 """
 
 from collections import Counter

@@ -12,6 +12,17 @@ namespace OptimizationIntegrationSystem.zhenghao
 {
     internal class GeneratingMasterProblem
     {
+        internal const double SelectionTolerance = 1e-6;
+        public bool HasOptimalRelaxation { get; private set; }
+        public bool HasBranchCandidate { get; private set; }
+
+        internal static bool IsIntegralWeight(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value)
+                && ((value >= -SelectionTolerance && value <= SelectionTolerance)
+                    || (value >= 1.0 - SelectionTolerance && value <= 1.0 + SelectionTolerance));
+        }
+
         GRBModel myModel;
         Dictionary<IndividualType, Dictionary<IndividualID, List<SpaceTimeVertex>>> DicFirstSpaceTimeVertex;
         Dictionary<IndividualType, Dictionary<IndividualID, List<SpaceTimeVertex>>> DicSecondSpaceTimeVertex;
@@ -69,7 +80,6 @@ namespace OptimizationIntegrationSystem.zhenghao
             individualTypeList.Add(veh);
             pasTypeList.Add(pasUp);
             pasTypeList.Add(pasDown);
-            //this.individualTypeList = individualTypeList; 如果我在构造器里面声明一个新的，我就需要this.XX=XX
             arcTypesList = new List<ArcType>();
             typeTravel = "travel";
             typeDwell = "dwell";
@@ -595,7 +605,9 @@ namespace OptimizationIntegrationSystem.zhenghao
         {
             u_dic_A_theta = new Dictionary<IndividualType, Dictionary<IndividualID, double>>();
             u_Oth_dic = new Dictionary<MasterConstrType, Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<SpaceTimeVertices, Dictionary<RouteID, double>>>>>();
-            IntOrNot = true;
+            IntOrNot = false;
+            HasOptimalRelaxation = false;
+            HasBranchCandidate = false;
             BB_info_new = new BB_info();
             Generating_Master_Problem_Var_Obj(
             out Dictionary<IndividualType, Dictionary<RouteID, VarTheta>> VarThetaDic,
@@ -615,8 +627,10 @@ namespace OptimizationIntegrationSystem.zhenghao
             Y_typeIDRID_string_dic2 = new Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>();
             Y_typeIDRID_timestring_dic = new Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>();
             Y_typeIDRID_combined_string_dic = new Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<RouteID, string>>>();
-            if (myModel_dy_out.Status == GRB.Status.OPTIMAL)
+            if (myModel_dy_out.Status == GRB.Status.OPTIMAL && myModel_dy_out.SolCount > 0)
             {
+                HasOptimalRelaxation = true;
+                IntOrNot = true;
                 Console.WriteLine("Master_Results:");
                 Console.WriteLine(myModel_dy_out.ObjVal);
                 Console.WriteLine("Master_Results:");
@@ -626,31 +640,30 @@ namespace OptimizationIntegrationSystem.zhenghao
                 {
                     foreach (var d in c.Value)
                     {
-                        if (d.Value.GRBV.X != 0&& d.Value.GRBV.X != 1)
+                        if (!IsIntegralWeight(d.Value.GRBV.X))
                         {
                             IntOrNot=false;
                             continue;
                         }
                     }
                 }
+                foreach (var byType in VarWDic.Values)
+                    foreach (var byOrder in byType.Values)
+                        foreach (var byArc in byOrder.Values)
+                            foreach (var variable in byArc.Values)
+                                if (!IsIntegralWeight(variable.GRBV.X)) IntOrNot = false;
                 Console.WriteLine(myModel_dy_out.ObjVal);
                 Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<Arc, double>>> Y_solution_dic = new Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<Arc, double>>>();
                 foreach (var TypeRID_theta_KV in VarThetaDic)
                 {
                     foreach (var RID_theta_KV in TypeRID_theta_KV.Value)
                     {
-                        if (RID_theta_KV.Value.GRBV.X != 0)
+                        if (RID_theta_KV.Value.GRBV.X > SelectionTolerance)
                         {
                             List<Arc> ArcYList = DicTypeRID_Arc[TypeRID_theta_KV.Key][RID_theta_KV.Key];
                             ArcYList=ArcYList.OrderBy(a => (a.timeVertices[1]+ a.timeVertices[0])).ToList();
-                            Arc startArc= ArcYList.Where(x =>x.arcType.ToString()== "start").ToList()[0];
-                            Arc endArc = ArcYList.Where(x => x.arcType.ToString() == "end").ToList()[0];
-                            int startArc_index = ArcYList.IndexOf(startArc);
-                            int endArc_index = ArcYList.IndexOf(endArc);
-                            ArcYList.RemoveAt(endArc_index);
-                            ArcYList.RemoveAt(startArc_index);
-                            ArcYList.Insert(0, startArc);
-                            ArcYList.Add(endArc);
+                            // Arc marginals do not require a separate start/end arc.
+                            // An unused or unserved column may be one direct connector.
                             foreach (Arc arc in ArcYList)
                             {
                                 if (!Y_solution_dic.ContainsKey(arc.individualType))
@@ -738,19 +751,29 @@ namespace OptimizationIntegrationSystem.zhenghao
                         Y_string_dic2.Add(c.Key, KeyValuePair_RID2);
                     }
                 }
-                double min_num = 1;
+                double closestToHalf = double.PositiveInfinity;
                 foreach (var typeIDSTV_double in Y_solution_dic)
                 {
                     foreach (var IDSTV_double in typeIDSTV_double.Value)
                     {
-                        foreach (var STV_double in IDSTV_double.Value)
+                        foreach (var group in IDSTV_double.Value.GroupBy(pair => pair.Key.spaceTimeVertices))
                         {
-                            if (STV_double.Value< min_num)
+                            double marginal = group.Sum(pair => pair.Value);
+                            if (double.IsNaN(marginal) || double.IsInfinity(marginal)
+                                || marginal <= SelectionTolerance || marginal >= 1.0 - SelectionTolerance)
+                                continue;
+                            var catalog = DicSpaceTimeVertices[typeIDSTV_double.Key][IDSTV_double.Key];
+                            int index = catalog.IndexOf(group.Key);
+                            if (index < 0 || catalog.Count(item => item.Equals(group.Key)) != 1)
+                                continue;
+                            double distance = Math.Abs(marginal - 0.5);
+                            if (distance < closestToHalf)
                             {
-                                min_num = STV_double.Value;
+                                closestToHalf = distance;
                                 BB_info_new.BB_indiType = typeIDSTV_double.Key;
                                 BB_info_new.BB_indiID = IDSTV_double.Key;
-                                BB_info_new.BB_type_ID_index = DicSpaceTimeVertices[typeIDSTV_double.Key][IDSTV_double.Key].IndexOf(STV_double.Key.spaceTimeVertices);
+                                BB_info_new.BB_type_ID_index = index;
+                                HasBranchCandidate = true;
                             }
                         }
                     }

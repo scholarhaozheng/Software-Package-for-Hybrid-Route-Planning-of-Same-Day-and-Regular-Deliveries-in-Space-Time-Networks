@@ -51,9 +51,9 @@ namespace OptimizationIntegrationSystem.zhenghao
             Dictionary<IndividualID, List<PointTW>> coordTWDicPas_dy,
             GRBModel myModel_sta, GRBModel myModel_dy, int DcT, int ImT,
             Dictionary<IndividualType, List<IndexGRBVar>> VarZDic,
-            Dictionary<IndividualType, List<IndexGRBVar>> VarZDic_dy,///0808 比起上一个版本，我将VarZDic_dy也输了进来
+            Dictionary<IndividualType, List<IndexGRBVar>> VarZDic_dy,
             Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarYDic,
-            Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarYDic_dy,///0808 比起上一个版本，我将VarYDic_dy也输了进来
+            Dictionary<IndividualType, Dictionary<IndividualID, List<ArcGRBVar>>> VarYDic_dy,
             Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, Dictionary<ArcID, Dictionary<ArcTime, Arc>>>>> arcDic,
             Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, Dictionary<ArcID, Dictionary<ArcTime, Arc>>>>> arcDic_dy,
             Dictionary<IndividualType, Dictionary<IndividualID, Dictionary<ArcType, List<Arc>>>> arcDicIndiTypeIDArcType,
@@ -78,9 +78,11 @@ namespace OptimizationIntegrationSystem.zhenghao
             individualTypeListPas = new List<IndividualType>();
             individualTypeList = arcDic.Keys.ToList();
 
-            pasUp = individualTypeList[0];
-            pasDown = individualTypeList[1];
-            veh = individualTypeList[2];
+            pasUp = "pasUp";
+            pasDown = "pasDown";
+            veh = "veh";
+            if (!arcDic.ContainsKey(pasUp) || !arcDic.ContainsKey(pasDown) || !arcDic.ContainsKey(veh))
+                throw new ArgumentException("Order assignment requires pasUp, pasDown and veh arc layers.", nameof(arcDic));
             individualTypeListPas.Add(pasUp);
             individualTypeListPas.Add(pasDown);
 
@@ -109,11 +111,17 @@ namespace OptimizationIntegrationSystem.zhenghao
             pointTsO.individualID = "TsO";pointTsO.individualID.O_or_D_or_M_none = "none";pointTsO.individualID.OutOrBack = "none";pointTsO.individualID.OutOrBack = "none";
             pointTsO.pointType = "TsO";
             pointTsD.individualID = "TsD";pointTsD.individualID.O_or_D_or_M_none = "none";pointTsD.individualID.OutOrBack = "none";
-            pointTsD.pointType = "TsD";pointO.individualID.individualType = "none"; pointD.individualID.individualType = "none"; pointVO.individualID.individualType = "none"; pointVD.individualID.individualType = "none"; pointTsO.individualID.individualType = "none"; pointTsD.individualID.individualType = "none";
+            pointTsD.pointType = "TsD";
             pointVO.individualID = "VO"; pointVO.individualID.O_or_D_or_M_none = "none";pointVO.individualID.OutOrBack = "none";
             pointVO.pointType = "VO";
             pointVD.individualID = "VD"; pointVD.individualID.O_or_D_or_M_none = "none";pointVD.individualID.OutOrBack = "none";
             pointVD.pointType = "VD";
+            pointO.individualID.individualType = "none";
+            pointD.individualID.individualType = "none";
+            pointVO.individualID.individualType = "none";
+            pointVD.individualID.individualType = "none";
+            pointTsO.individualID.individualType = "none";
+            pointTsD.individualID.individualType = "none";
         }
 
 

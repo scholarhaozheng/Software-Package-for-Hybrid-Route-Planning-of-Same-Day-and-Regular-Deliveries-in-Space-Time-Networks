@@ -68,7 +68,7 @@ PROCEDURE ExtractPairedPackageRoutes(result)
     Require a locally validated complete package candidate.
     Return linked r+/r- fragments under one parent selection identity, plus separately
         tagged supporting vehicle paths under their physical owners.
-    Local pricing validity does not claim that a complete global Plan already exists.
+    A candidate enters a FullPlan only after route selection and global validation.
 
 STATUS CONTRACT
     Original pricing status/bound/objective alone govern package pricing progress.

@@ -101,7 +101,6 @@ namespace OptimizationIntegrationSystem.zhenghao
             individualTypeList.Add(veh);
             pasTypeList.Add(pasUp);
             pasTypeList.Add(pasDown);
-            //this.individualTypeList = individualTypeList; 如果我在构造器里面声明一个新的，我就需要this.XX=XX
             arcTypesList = new List<ArcType>();
             typeTravel = "travel";
             typeDwell = "dwell";

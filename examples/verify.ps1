@@ -85,6 +85,42 @@ Invoke-Variant 'missing travel link' '02-dynamic-update' 'DynamicUpdate' { param
 Invoke-Variant 'negative update time' '02-dynamic-update' 'DynamicUpdate' { param($d) $d.now = -1 } 1 @('invalid planning horizon/capacity/service time')
 Invoke-Variant 'zero service time' '02-dynamic-update' 'DynamicUpdate' { param($d) $d.serviceTime = 0 } 1 @('invalid planning horizon/capacity/service time')
 Invoke-Variant 'oversized travel time' '02-dynamic-update' 'DynamicUpdate' { param($d) foreach ($link in $d.links) { $link.duration = [int]::MaxValue } } 1 @('Initial accepted orders are infeasible')
+Invoke-Variant 'space-time accumulated cost overflow' '01-space-time' 'SpaceTime' {
+    param($d)
+    $d.arcs[0].cost = 1e308; $d.arcs[1].cost = 1e308
+} 1 @('route cost exceeds finite range')
+Invoke-Variant 'dynamic accumulated cost overflow' '02-dynamic-update' 'DynamicUpdate' {
+    param($d)
+    foreach ($link in $d.links) { $link.cost = 1e308 }
+} 1 @('Travel cost exceeds finite range')
+Invoke-Variant 'dynamic finite alternative to overflowing route' '02-dynamic-update' 'DynamicUpdate' {
+    param($d)
+    $d.now = 0; $d.horizon = 20; $d.serviceTime = 1; $d.capacity = 2
+    $d.accepted = @(
+        [pscustomobject]@{id='a';pickup='D';delivery='A';release=0;latestDelivery=20;quantity=1},
+        [pscustomobject]@{id='b';pickup='D';delivery='B';release=0;latestDelivery=20;quantity=1})
+    $d.incoming = @()
+    $d.links = @(
+        [pscustomobject]@{from='D';to='A';duration=1;cost=1e308},
+        [pscustomobject]@{from='A';to='B';duration=1;cost=1e308},
+        [pscustomobject]@{from='B';to='D';duration=1;cost=1},
+        [pscustomobject]@{from='D';to='B';duration=1;cost=1},
+        [pscustomobject]@{from='B';to='A';duration=1;cost=1},
+        [pscustomobject]@{from='A';to='D';duration=1;cost=1})
+} 0 @('2 served orders', 'move D->B', 'move B->A', 'move A->D')
+Invoke-Variant 'dynamic prefix plus suffix cost overflow' '02-dynamic-update' 'DynamicUpdate' {
+    param($d)
+    $d.now = 4; $d.horizon = 20; $d.serviceTime = 1; $d.capacity = 2
+    $d.accepted = @([pscustomobject]@{id='a';pickup='D';delivery='A';release=0;latestDelivery=20;quantity=1})
+    $d.incoming = @([pscustomobject]@{id='b';pickup='D';delivery='B';release=4;latestDelivery=20;quantity=1})
+    $d.links = @(
+        [pscustomobject]@{from='D';to='A';duration=1;cost=1e308},
+        [pscustomobject]@{from='A';to='B';duration=1;cost=1},
+        [pscustomobject]@{from='B';to='D';duration=1;cost=0},
+        [pscustomobject]@{from='D';to='B';duration=1;cost=1e308},
+        [pscustomobject]@{from='B';to='A';duration=1;cost=1},
+        [pscustomobject]@{from='A';to='D';duration=1;cost=0})
+} 1 @('full-plan travel cost exceeds finite range')
 if ($WriteResults) {
     foreach ($record in $recordedOutputs.Keys) {
         $recordedOutputs[$record] | Set-Content (Join-Path $exampleRoot "validation/$record") -Encoding utf8

@@ -51,6 +51,10 @@ namespace OptimizationIntegrationSystem.zhenghao
         RouteID vehRID;
         int ID_sequence_veh;
         List<BB_info> veh_BB_info_subpro;
+        public int PricingStatus { get; private set; }
+        public double PricingObjective { get; private set; } = double.NaN;
+        public bool HasCandidate { get; private set; }
+        public string CandidateRejectionReason { get; private set; }
 
         public SubProblemGeneratorVeh(GRBModel myModel,
             RouteID vehRID,Dictionary<IndividualType, Dictionary<IndividualID, double>> u_dic_A_theta,
@@ -62,7 +66,8 @@ namespace OptimizationIntegrationSystem.zhenghao
             Dictionary<IndividualType, Dictionary<IndividualID, List<SpaceTimeVertex>>> DicSecondSpaceTimeVertex,
             List<SpaceTimeVertices> ListSpaceTimeVertices,
             List<IndividualID> pasList, Dictionary<IndividualType, Dictionary<RouteID, List<Arc>>> DicTypeRID_Arc,
-            int ID_sequence_veh, List<BB_info> veh_BB_info_subpro)
+            int ID_sequence_veh, List<BB_info> veh_BB_info_subpro,
+            Dictionary<IndividualType, Dictionary<IndividualID, List<SpaceTimeVertices>>> DicSpaceTimeVertices = null)
         {
             this.myModel = myModel;
             this.u_dic_A_theta = u_dic_A_theta;
@@ -80,6 +85,7 @@ namespace OptimizationIntegrationSystem.zhenghao
             this.vehRID = vehRID;
             this.ID_sequence_veh = ID_sequence_veh;
             this.veh_BB_info_subpro = veh_BB_info_subpro;
+            this.DicSpaceTimeVertices = DicSpaceTimeVertices;
             pasUp = "pasUp";
             pasDown = "pasDown";
             veh = "veh";
@@ -88,7 +94,6 @@ namespace OptimizationIntegrationSystem.zhenghao
             individualTypeList.Add(veh); 
             pasTypeList.Add(pasUp);
             pasTypeList.Add(pasDown);
-            //this.individualTypeList = individualTypeList; 如果我在构造器里面声明一个新的，我就需要this.XX=XX
             arcTypesList = new List<ArcType>();
             typeTravel = "travel";
             typeDwell = "dwell";
@@ -251,7 +256,7 @@ namespace OptimizationIntegrationSystem.zhenghao
             Dictionary<IndividualID, List<SpaceTimeVertex>> DicIDSecondSTV = DicSecondSpaceTimeVertex[individualType];
             Point startPoint = new Point();
             Point endPoint = new Point();
-            if (individualType == pasUp)//应该是存储路径不一致
+            if (individualType == pasUp)// Select the pickup-side source and sink.
             {
                 startPoint = pointO;
                 endPoint = pointTsD;
@@ -286,7 +291,7 @@ namespace OptimizationIntegrationSystem.zhenghao
                 foreach (SpaceTimeVertex spaceTimeVertex1 in ListAllSpaceTimeVertex)
                 {
                     //选定i,t
-                    //起点和终点按理说如果不立即出发的话可以dwell，但是好像没给dwell的余地
+                    // TODO: Check source/sink waiting arcs for delayed departure.
                     Point point_I = spaceTimeVertex1.spaceVertex;
                     int arcTimeVertex_T = spaceTimeVertex1.timeVertex;
                     GRBLinExpr constr1FirstY = new GRBLinExpr();
@@ -334,8 +339,88 @@ namespace OptimizationIntegrationSystem.zhenghao
                 gRBLinExprs.Add(constr1FirstYSecondY_end + constr1Z_end);
             }
 
+            ApplyVehicleBranches(myModel_dy_out, VarY_bar_ID_Dic, DicSpaceTimeVertices, veh_BB_info_subpro);
             return myModel_dy_out;
 
+        }
+
+        internal static void ApplyVehicleBranches(GRBModel model,
+            Dictionary<IndividualID, List<ArcGRBVar>> variables,
+            Dictionary<IndividualType, Dictionary<IndividualID, List<SpaceTimeVertices>>> branchDomains,
+            IEnumerable<BB_info> branches)
+        {
+            if (branches == null) return;
+            foreach (BB_info branch in branches)
+            {
+                GRBLinExpr branchUse = new GRBLinExpr();
+                foreach (ArcGRBVar arcVar in ResolveVehicleBranchVariables(variables, branchDomains, branch))
+                    branchUse += arcVar.GRBV;
+                // The master branches on the space-time-pair marginal, which can
+                // contain multiple arc types; its index is not an arc-list index.
+                model.AddConstr(branchUse, GRB.EQUAL, branch.BB_zero_or_one,
+                    "Vehicle_branch_" + branch.BB_indiID + "_" + branch.BB_type_ID_index + "_" + branch.BB_zero_or_one);
+            }
+        }
+
+        internal static List<ArcGRBVar> ResolveVehicleBranchVariables(
+            Dictionary<IndividualID, List<ArcGRBVar>> variables,
+            Dictionary<IndividualType, Dictionary<IndividualID, List<SpaceTimeVertices>>> branchDomains,
+            BB_info branch)
+        {
+            if (branch.BB_zero_or_one != 0 && branch.BB_zero_or_one != 1)
+                throw new ArgumentException("A vehicle branch value must be zero or one.");
+            if (branchDomains == null || !branchDomains.ContainsKey(branch.BB_indiType)
+                || !branchDomains[branch.BB_indiType].ContainsKey(branch.BB_indiID)
+                || !variables.ContainsKey(branch.BB_indiID))
+                throw new ArgumentException("Vehicle branch owner is absent from the pricing domain.");
+            var domain = branchDomains[branch.BB_indiType][branch.BB_indiID];
+            if (branch.BB_type_ID_index < 0 || branch.BB_type_ID_index >= domain.Count)
+                throw new ArgumentException("Vehicle branch space-time index is outside its domain.");
+            SpaceTimeVertices pair = domain[branch.BB_type_ID_index];
+            return variables[branch.BB_indiID].Where(x => x.arc.spaceTimeVertices == pair).ToList();
+        }
+
+        internal static bool IsSingleSelectedPath(IEnumerable<Arc> selectedArcs,
+            string sourceType, string sinkType, out string reason)
+        {
+            var remaining = selectedArcs.ToList();
+            var departures = remaining.Where(arc => arc.SpaceTimeVertex1.spaceVertex.pointType.ToString() == sourceType).ToList();
+            if (departures.Count != 1)
+            {
+                reason = "The selected arcs do not have one source departure.";
+                return false;
+            }
+            SpaceTimeVertex current = departures[0].SpaceTimeVertex1;
+            var visited = new HashSet<SpaceTimeVertex>();
+            while (current.spaceVertex.pointType.ToString() != sinkType)
+            {
+                if (!visited.Add(current))
+                {
+                    reason = "The selected arcs contain a cycle.";
+                    return false;
+                }
+                var next = remaining.Where(arc => arc.SpaceTimeVertex1.Equals(current)).ToList();
+                if (next.Count != 1)
+                {
+                    reason = "The selected arcs branch or fail to reach the sink.";
+                    return false;
+                }
+                Arc arcToConsume = next[0];
+                if (arcToConsume.SpaceTimeVertex2.timeVertex < current.timeVertex)
+                {
+                    reason = "A selected arc travels backwards in time.";
+                    return false;
+                }
+                remaining.Remove(arcToConsume);
+                current = arcToConsume.SpaceTimeVertex2;
+            }
+            if (remaining.Count != 0)
+            {
+                reason = "The selected arcs include a disconnected cycle or extra component.";
+                return false;
+            }
+            reason = null;
+            return true;
         }
 
         public void StartSubProOptimization_veh(out Dictionary<IndividualID, List<ArcGRBVar>> VarY_bar_ID_Dic)
@@ -344,6 +429,22 @@ namespace OptimizationIntegrationSystem.zhenghao
             Generating_Sub_Problem_Var_Obj(out GRBModel myModel_dy_out);
             myModel_dy_out = Generating_Sub_Constr(myModel_dy_out);
             myModel_dy_out.Optimize();
+            PricingStatus = myModel_dy_out.Status;
+            HasCandidate = myModel_dy_out.SolCount > 0;
+            PricingObjective = HasCandidate ? myModel_dy_out.ObjVal : double.NaN;
+            CandidateRejectionReason = null;
+            if (HasCandidate)
+                foreach (var owner in VarY_bar_ID_Dic)
+                {
+                    string reason;
+                    if (!IsSingleSelectedPath(owner.Value.Where(value => value.GRBV.X > 0.5).Select(value => value.arc),
+                        "VO", "VD", out reason))
+                    {
+                        HasCandidate = false;
+                        CandidateRejectionReason = owner.Key + ": " + reason;
+                        break;
+                    }
+                }
         }
 
         public void Generating_Route_Y_veh_arc_ID_Dic(out Dictionary<RouteID, List<Arc>> Route_Y_veh_arc_ID_Dic,
@@ -355,14 +456,20 @@ namespace OptimizationIntegrationSystem.zhenghao
             Route_Y_veh_arc_ID_Dic = new Dictionary<RouteID, List<Arc>>();
             List<Arc> chosenArcList = new List<Arc>();
             List<RouteID> routeIDList = new List<RouteID>();
-            ID_sequence_veh_out = ID_sequence_veh+ 1;
+            ID_sequence_veh_out = ID_sequence_veh;
             whichVeh ="";
+            if (!HasCandidate)
+            {
+                VarY_bar_ID_Dic = new Dictionary<IndividualID, List<ArcGRBVar>>();
+                return;
+            }
+            ID_sequence_veh_out++;
             foreach (var IDListVar_KV in VarY_bar_ID_Dic)
             {
                 List<ArcGRBVar> arcGRBVarY_veh_List = IDListVar_KV.Value;
                 foreach (ArcGRBVar arcGRBVar in arcGRBVarY_veh_List)
                 {
-                    if (arcGRBVar.GRBV.X == 1)
+                    if (arcGRBVar.GRBV.X > 0.5)
                     {
                         chosenArcList.Add(arcGRBVar.arc);
                         if(!(arcGRBVar.arc.spaceVertices[0].individualID.OutOrBack.ToString() == "Out"

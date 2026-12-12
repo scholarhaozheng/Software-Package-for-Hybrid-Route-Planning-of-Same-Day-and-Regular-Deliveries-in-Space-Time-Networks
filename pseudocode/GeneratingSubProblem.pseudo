@@ -57,7 +57,7 @@ PROCEDURE InsertPricingResults(pool,batch,node,network,config)
             recompute its saved c-A^T Pi using batch.dualSnapshot.rawRowDuals;
                 require exact agreement of the candidate/snapshot generating signatures.
             require objective agreement and negativity within config.rcTolerance.
-        Support_seed is a feasible physical path, not a negative-price claim.
+    A support_seed is a feasible physical path and may have nonnegative reduced cost.
         IF any check fails
             record rejection; hasContractFailure := true; CONTINUE.
         identity := kind,physical owner OR parent order,ordered original arc IDs,

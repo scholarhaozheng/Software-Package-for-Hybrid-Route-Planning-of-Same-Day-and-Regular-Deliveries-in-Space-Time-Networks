@@ -86,6 +86,7 @@ sealed class Network
             if (load > route.Capacity) return new(false, "capacity exceeded");
             peak = Math.Max(peak, load);
             cost += edge.Cost;
+            if (!double.IsFinite(cost)) return new(false, "route cost exceeds finite range");
             current = edge.To;
         }
         if (current != route.End || onboard.Count != 0 || picked.Count == 0) return new(false, "unfinished route/service");
