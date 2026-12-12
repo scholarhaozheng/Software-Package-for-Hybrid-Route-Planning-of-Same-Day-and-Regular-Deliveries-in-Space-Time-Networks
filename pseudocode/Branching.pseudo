@@ -4,9 +4,10 @@ REFERENCES Paper branch-and-bound-style integrality framework;
     Program.Generating_new_node, BB_node, BB_info.
 ASSUMPTIONS The paper leaves the branch rule unspecified. The rule below
     branches on the arc marginal closest to 0.5, using stable keys and deterministic
-    tie breaking. Fractional nodes without an admissible arc remain unresolved.
+    tie breaking. It branches on vehicle/package route arcs, not carrier-state
+    variables. Fractional nodes without an admissible route arc remain unresolved.
 INPUT parent node, split route pool, current LP weights, immutable network catalog.
-OUTPUT two child nodes or an explicit no-candidate/key-contract outcome.
+OUTPUT a branch decision, or BranchResult with both child outcomes and diagnostics.
 
 TYPE ArcBranchDecision
     ownerKind in {vehicle,package}; ownerId; catalogSignature
@@ -14,18 +15,28 @@ TYPE ArcBranchDecision
     value in {0,1}
     # Preserve record identity if multiple arcs have the same endpoints.
 
+TYPE BranchResult
+    status in {children_created,branch_unresolved}; reason?
+    zeroChild?,oneChild?,diagnostics
+    # children_created contains both children, including failed child records.
+
 PROCEDURE SelectLegacyBranch(pool,weights,network,config,node=none)
+    Require weights and pool share catalog, node and coefficient signatures.
     marginals := ReconstructArcMarginals(pool,weights).
+    IF a key is ambiguous or a marginal is nonfinite/outside [0,1] beyond tolerance
+        RETURN branch_key_failure with reason and affected original records.
     candidates := every owner/arc marginal satisfying
         integralityTolerance < marginal < 1-integralityTolerance.
     Remove any decision already fixed by node.inheritedDecisions, if node exists.
-    IF candidates is empty: RETURN no_candidate.
+    IF candidates is empty: RETURN no_candidate with reason=no_fractional_unfixed_arc.
     Choose the marginal closest to 0.5; break ties by kind, owner and arc ID.
     Require the key to resolve to one original record in this catalog.
-    IF resolution fails: RETURN branch_key_failure.
+    IF resolution fails: RETURN branch_key_failure with the failed key and reason.
     RETURN ArcBranchDecision without child value.
 
 PROCEDURE ColumnAllowed(route,node)
+    Require matching catalog identity and valid original record keys.
+    An unresolved/ambiguous key is a contract failure, not a disallowed column.
     FOR each decision whose owner matches route
         usesArc := route's incidence for decision.originalArcRecordId.
         IF usesArc != decision.value: RETURN false.
@@ -34,24 +45,46 @@ PROCEDURE ColumnAllowed(route,node)
     RETURN true.
 
 PROCEDURE GenerateChildren(parent,decision)
-    IF decision is absent or invalid: RETURN branch_unresolved.
+    Keep parent immutable throughout this procedure. Catch any unhandled child
+        construction error and return BranchResult(status=branch_unresolved,
+        reason=child_creation_failure,diagnostics=all completed/failed child attempts).
+    IF decision is absent, invalid or belongs to a different catalog
+        RETURN BranchResult(status=branch_unresolved,reason,diagnostics).
+    children := empty map keyed by required branch value.
     FOR childValue IN [0,1]
-        child := independent copy of parent restrictions and complete route pool.
-        Assign fresh node id, parent id and depth=parent.depth+1.
+        child := node header with fresh id, parent id, depth=parent.depth+1,
+            required decision value and a reference to the immutable parent snapshot.
+        children[childValue] := child before copying or rebuilding its pool.
+        Attempt an independent copy of parent restrictions and complete route pool.
+        IF copying fails
+            child.status := contract_failure; child.reason := child_copy_failure.
+            Retain the parent snapshot and required decision for retry; CONTINUE.
+        Clear stale master duals, bounds without a transferable certificate,
+            solver state and node-local results; keep immutable catalog identity.
         Add decision with childValue to child.inheritedDecisions and to the
             matching vehicleBranches/packageBranches collection.
-        Reject contradictory decisions on the same original arc record.
-        Keep only routes satisfying ColumnAllowed(route,child).
-        Remove both stored fragments whenever their complete package q is removed.
-        Update costs, coverage, ownership, incidence and transposed dictionaries.
-        Set child.status=active; clear stale master duals and solve results.
-        Retain immutable catalog identity; recalculate child pool/branch signatures.
-        Do not infer full-model infeasibility merely because a filtered pool is empty.
-    RETURN zeroChild,oneChild.
+        IF inherited decisions force both 0 and 1 on the same valid original record
+            child.status := branch_infeasible; child.reason := conflicting_decisions.
+            Save those two decisions and their resolved key as a certificate; CONTINUE.
+        Filter an independent pool by ColumnAllowed and remove both stored
+            fragments whenever their complete package q is removed.
+        Rebuild costs, coverage, ownership, incidence and transposed dictionaries.
+        IF key resolution, filtering or view validation fails
+            child.status := contract_failure; child.reason := the exact failed step.
+            Retain its inherited pool and restrictions for retry; CONTINUE.
+        Commit the rebuilt pool; recalculate child pool/branch signatures.
+        child.status := active, including when its filtered pool is empty.
+    Require children contain exactly the required values 0 and 1 with distinct ids.
+    IF either child outcome could not be recorded
+        RETURN BranchResult(status=branch_unresolved,reason=child_creation_failure,
+            diagnostics=all recorded child attempts).
+    RETURN BranchResult(status=children_created,zeroChild=children[0],
+                        oneChild=children[1],diagnostics).
 
 PROCEDURE ApplyBranchesToPricing(owner,arcVariables,node)
     FOR every decision for owner
         Resolve its original record in this pricing catalog.
+        IF identity is ambiguous or catalog signatures differ: RETURN branch_key_failure.
         IF decision.value=1 AND record absent: RETURN infeasible_branch_model.
         IF record absent AND decision.value=0: CONTINUE.
         Add arcVariables[record] = decision.value.
@@ -64,5 +97,7 @@ TERMINATION
     The two children partition the current owner's binary arc decision.
     If LP weights remain fractional but no supported arc branch exists, retain
         branch_unresolved. A valid integer-pool incumbent may still be reported.
+    Integral route weights with fractional carrier-state values also remain
+        unresolved after the integer-pool attempt; this rule adds no carrier branch.
     Preserve unresolved nodes. Restricted-master objectives cannot justify pruning.
     Report the explored scope and incumbent; full-model optimality remains unproven.

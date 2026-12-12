@@ -4,7 +4,7 @@ This specification lists the paper's arc families and their mapping to `RoadNetw
 
 ## State and time conventions
 
-The full vertex identity is `(layer owner, point type, complete point id, time)`. The endpoint-pair key used by fixed capacity rows omits the layer owner but retains all other fields. Coordinates determine distance; state identity also includes point type, ID and time.
+The full vertex identity is `(layer owner, point type, complete point id, service state, time)`. Compatibility matching may omit the layer owner while retaining the other fields. The specification's capacity rows use original physical-vehicle action IDs, including the vehicle owner; compatibility alone is not a capacity-resource key. Coordinates determine distance, not state identity.
 
 | State | Meaning | C# point decoration |
 | --- | --- | --- |

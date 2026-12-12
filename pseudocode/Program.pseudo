@@ -16,7 +16,17 @@ CONFIG CONTRACT
     Record feasibilityTolerance, integralityTolerance, objectiveTolerance and
         rcTolerance, and the immutable case/catalog/cost identity.
     Config capacity is indexed by physical vehicle; it is not a fixed class value.
-    Control values come from the current solve and its configuration.
+    Resolve caseDirectory, selection and scenario overrides before loading input.
+    Use that effective configuration for network, solve, validation and dynamics.
+    A shared runtimeBudget starts before initialization and tracks the global
+        elapsed-time limit; it is not reset for a child or retry. Processed-node
+        count is local to this decomposition run.
+    Before every solver call, including calls inside initialization, pricing,
+        support and integer-pool procedures, cap its configured limit by the
+        remaining global time while retaining other solver limits. Do not start
+        a call with no remaining time.
+    A per-call limit is recorded separately from an exhausted global/node budget.
+    Read objectives, incumbents and duals only under their availability contracts.
 
 TYPE SplitNodeResult
     status,reason?,pool,lastMaster?,pricingBatch?,bestFeasiblePlan?,rounds,history
@@ -24,39 +34,71 @@ TYPE SplitNodeResult
     #         contract_failure. All outcomes identify the current route-pool scope.
 
 PROCEDURE RunSplitDecomposition(case,config)
-    input := LoadCase(case,config.selection,config).
-    network := BuildNetwork(input,config).
+    Configuration, input, catalog or seed-construction failures return a
+        SplitResult with status=contract_failure and an explicit unresolved root
+        record containing the failed step, available input/pool and diagnostics.
+        Keep unavailable fields none/empty and bounds unknown; export only validated plans.
+    effectiveConfig := validated copy of config with caseDirectory=case.
+    Require effectiveConfig.selection is explicit, including an explicit all-rows option.
+    Start or inherit effectiveConfig.runtimeBudget before any initialization solve.
+    input := LoadCase(case,effectiveConfig.selection,effectiveConfig).
+    Require input.configuration matches effectiveConfig and its selected case.
+    network := BuildNetwork(input,effectiveConfig).
     seedPool,initialSolutions := CreateSeedPool(network,input).
     root := Node{id=0,parentId=none,depth=0,pool=seedPool,inheritedDecisions=empty,
                  vehicleBranches=empty,packageBranches=empty,status=active}.
-    frontier := [root]; unresolved := empty; histories := empty.
+    frontier := [root]; unresolved := empty map by node id; histories := empty.
     bestFeasiblePlan := initialSolutions.feasiblePlan if validated, otherwise none.
+    IF initialSolutions records a catalog/column-contract failure
+        root.status := contract_failure; root.reason := initialSolutions failure reason.
+        unresolved[root.id] := root; frontier := empty; record initialization history.
     processed := 0.
     WHILE frontier is nonempty AND global limits permit another node
         node := remove next node under the configured deterministic queue rule.
-        result := SolveSplitNode(network,input,node,config,remainingBudget).
+        result := SolveSplitNode(network,input,node,effectiveConfig,
+                                 effectiveConfig.runtimeBudget).
         node.pool := result.pool; preserve the returned status/history on node.
-        processed += 1; record result with node/catalog/cost identities.
+        processed += 1.
+        record result with node/catalog/cost identities.
         IF result.bestFeasiblePlan is validated and improves physical cost
             bestFeasiblePlan := result.bestFeasiblePlan.
         IF result.status IN {open,limit_reached,contract_failure}
-            Preserve node and its exact reason in unresolved; CONTINUE.
+            node.reason := result.reason; unresolved[node.id] := node; CONTINUE.
         IF result.status=stationary_integral
             Mark node current_pool_integral with its plan and pricing records.
             CONTINUE.
         IF result.status=stationary_fractional
+            IF result.lastMaster route weights are integral within tolerance AND
+               its carrierValues remain fractional
+                node.status := branch_unresolved.
+                node.reason := carrier_fractionality_without_route_arc_branch.
+                unresolved[node.id] := node; CONTINUE.
             decision := SelectLegacyBranch(result.pool,result.lastMaster.weights,
-                                           network,config,node).
+                                           network,effectiveConfig,node).
             IF decision is absent or invalid
-                Preserve node as branch_unresolved; CONTINUE.
+                node.status := branch_unresolved; node.reason := decision.reason.
+                unresolved[node.id] := node; CONTINUE.
             node.pool := result.pool.
-            zeroChild,oneChild := GenerateChildren(node,decision).
-            Add both children to frontier and record their parent/branch decisions.
+            branching := GenerateChildren(node,decision).
+            IF branching.status != children_created
+                node.status := branch_unresolved; node.reason := branching.reason.
+                unresolved[node.id] := node; record branching diagnostics; CONTINUE.
+            FOR child IN [branching.zeroChild,branching.oneChild]
+                Record its id, parent, required branch value, status and reason.
+                IF child.status=active: add child to frontier.
+                ELSE IF child.status=branch_infeasible AND its certificate verifies
+                    Record child closed by contradictory inherited decisions.
+                ELSE
+                    child.status := contract_failure unless already unresolved.
+                    unresolved[child.id] := child.
+            Mark parent branched only after both child outcomes are recorded.
             CONTINUE.
-        Preserve any unexpected status as contract_failure; never treat it as closed.
+        node.status := contract_failure; node.reason := unexpected_result_status.
+        unresolved[node.id] := node.
 
-    active := frontier plus unresolved.
-    IF global limit stopped the loop: status=limit_reached.
+    active := frontier plus values(unresolved), unique by node id.
+    IF a retained node has status=limit_reached OR
+       a global limit prevents processing a nonempty frontier: status=limit_reached.
     ELSE IF active is nonempty: status=search_open.
     ELSE IF bestFeasiblePlan exists: status=completed_decomposition_search.
     ELSE: status=finished_without_feasible_plan.
@@ -64,43 +106,74 @@ PROCEDURE RunSplitDecomposition(case,config)
         nodeHistories=histories,initialSolutions,input,
         scope=split_route_decomposition,
         globalLowerBound=unknown,relativeGap=unknown,unresolvedNodes=active}.
-    # A completed search reports the implemented stopping scope and its feasible
-    # plan. Route-indexed row changes prevent inferring an exact B&P certificate.
+    # Completion reports the recorded decomposition scope and its feasible plan;
+    # this controller does not derive a full-model bound or exact B&P certificate.
 
 PROCEDURE SolveSplitNode(network,input,node,config,budget)
-    pool := node.pool filtered by ColumnAllowed; counter := 0.
-    bestFeasiblePlan := none; repairAttempted := false; history := empty.
-    FOR round FROM 1 while node/global/solver limits permit
-        master := SolveSplitMaster(pool,config.capacity,node,continuous,
-                                   remaining master budget).
+    pool := node.pool; counter := 0; rounds := 0; lastMaster := none.
+    pricingBatch := none; bestFeasiblePlan := none; repairAttempted := false.
+    history := empty.
+    Execute the following steps under one node failure handler. A contract failure
+        returns status=contract_failure; an unexpected solver error returns status=open
+        with reason=solver_error. Retain the latest consistent pool, lastMaster,
+        pricingBatch, bestFeasiblePlan, rounds and history in either return.
+    Require budget is config.runtimeBudget and input.configuration matches config.
+    Filter pool by ColumnAllowed; a key/view failure returns contract_failure.
+    All returns include pool, lastMaster, pricingBatch, bestFeasiblePlan, rounds,
+        history and a specific reason; unavailable fields remain none.
+    FOR round FROM 1 while rounds-per-node and remaining global time permit
+        rounds := round.
+        masterLimits := copy config.limits.master with timeLimit capped by
+            budget.remaining(); unlimited configured time means infinity.
+        IF masterLimits.timeLimit <= 0
+            RETURN SplitNodeResult(status=limit_reached,reason=global_time_limit).
+        master := SolveSplitMaster(pool,config.capacity,node,continuous,masterLimits).
+        lastMaster := master.
         Record status, pool signature and objective availability.
         IF master.status=restricted_pool_infeasible AND repairAttempted=false
             repairAttempted := true.
             repair := RepairNodeSeedPool(network,input,node,pool,config).
-            IF repair has a validated plan: update bestFeasiblePlan.
+            IF repair has a validated better plan: update bestFeasiblePlan.
+            IF repair.status=contract_failure
+                RETURN SplitNodeResult(status=contract_failure,reason=repair.reason).
+            IF budget is exhausted
+                RETURN SplitNodeResult(status=limit_reached,reason=global_time_limit).
             IF repair.inserted > 0: pool := repair.pool; CONTINUE.
             RETURN SplitNodeResult(status=open,reason=restricted_pool_infeasible,
                 pool,lastMaster=master,bestFeasiblePlan,history).
         IF master.status != optimal_lp
-            RETURN SplitNodeResult(status=open,reason=master.status,pool,
+            RETURN SplitNodeResult(status=limit_reached if budget is exhausted else open,
+                                   reason=global_time_limit if exhausted else master.status,pool,
                                    lastMaster=master,bestFeasiblePlan,history).
         IF master.isIntegral
-            plan := ReconstructPlan(pool,master.weights,input,config).
+            Require isIntegral covers route weights and carrierValues together.
+            plan := ReconstructPlan(pool,master.weights,input,config,master.carrierValues).
             IF ValidatePlan(plan,input,config) passes: update bestFeasiblePlan.
             ELSE record invalid_integral_projection; do not export that plan.
         dualBundle := master.duals with its row/pool/node/objective signatures.
+        IF budget is exhausted
+            RETURN SplitNodeResult(status=limit_reached,reason=global_time_limit).
         batch := PriceSplitFamilies(network,dualBundle,pool,node,counter,config).
+        pricingBatch := batch.
         counter := batch.counter.
         admission := InsertPricingResults(pool,batch,node,network,config).
         pool := admission.pool; roundStatus := ClassifyRound(batch,admission).
         Record every pricing/support status and each insertion/duplicate/rejection.
-        IF roundStatus=progress: CONTINUE; rebuild the entire route-indexed master.
+        IF budget is exhausted
+            RETURN SplitNodeResult(status=limit_reached,reason=global_time_limit).
+        IF roundStatus=progress: CONTINUE; resolve the fixed-row restricted master
+            with the newly admitted columns.
         IF roundStatus != stationary_current_pool
             RETURN SplitNodeResult(status=open,reason=roundStatus,pool,
                 lastMaster=master,pricingBatch=batch,bestFeasiblePlan,history).
 
         integerPool := SolveIntegerPool(pool,config.capacity,node,input,config).
+        Record its solver status, incumbent availability and independent pool scope.
         IF integerPool contains a validated better plan: update bestFeasiblePlan.
+        IF integerPool reports a contract failure
+            RETURN SplitNodeResult(status=contract_failure,reason=integerPool.reason).
+        IF budget is exhausted
+            RETURN SplitNodeResult(status=limit_reached,reason=global_time_limit).
         IF master.isIntegral AND its reconstructed plan passed validation
             RETURN SplitNodeResult(status=stationary_integral,pool,lastMaster=master,
                 pricingBatch=batch,bestFeasiblePlan,rounds=round,history).
@@ -109,16 +182,26 @@ PROCEDURE SolveSplitNode(network,input,node,config,budget)
                 pool,lastMaster=master,pricingBatch=batch,bestFeasiblePlan,history).
         RETURN SplitNodeResult(status=stationary_fractional,pool,lastMaster=master,
             pricingBatch=batch,bestFeasiblePlan,rounds=round,history).
-    RETURN SplitNodeResult(status=limit_reached,reason=budget_exhausted,pool,
+        # A feasible integer-pool plan updates the incumbent. It does not resolve
+        # a fractional carrier solution when no route-arc branch is available.
+    RETURN SplitNodeResult(status=limit_reached,reason=the exhausted time/round limit,pool,
         lastMaster if available,bestFeasiblePlan,history).
 
 PROCEDURE RepairNodeSeedPool(network,input,node,pool,config)
+    IF config.runtimeBudget is exhausted
+        RETURN inserted=0,pool,status=limit_reached,reason=global_time_limit.
     model := BuildArcModel(network,input,initial,node).
-    arcResult := SolveArcModel(model,config.limits.initialization).
+    repairLimits := copy config.limits.initialization with timeLimit capped by
+        config.runtimeBudget.remaining().
+    IF repairLimits.timeLimit <= 0
+        RETURN inserted=0,pool,status=limit_reached,reason=global_time_limit.
+    arcResult := SolveArcModel(model,repairLimits).
     IF arcResult has no validated plan
         RETURN inserted=0,pool,status=arcResult.status,scope=arcResult.scope.
     seeds := ExtractSplitColumns(arcResult,initializationKind=initial).
     Retain only complete physical routes satisfying the same node restrictions.
+    IF extraction, branch-key or coefficient validation fails
+        RETURN inserted=0,original pool,status=contract_failure,reason.
     Insert unseen seeds and update every coverage/ownership/incidence view.
     RETURN pool,inserted,validated plan=arcResult.plan,status=seed_repaired.
     # At most one repair attempt is made. Its feasibility status belongs to
@@ -126,16 +209,24 @@ PROCEDURE RepairNodeSeedPool(network,input,node,pool,config)
 
 PROCEDURE RunCase(config)
     result := RunSplitDecomposition(config.caseDirectory,config).
-    IF config.dynamicEnabled=false: RETURN result.
+    IF result.input is absent
+        RETURN result with dynamicStatus=input_unavailable.
+    effectiveConfig := result.input.configuration.
+    IF effectiveConfig.dynamicEnabled=false: RETURN result.
     IF result.bestFeasiblePlan is absent
         RETURN result with dynamicStatus=no_valid_initial_plan.
-    dynamicResult := RunDynamicEpochs(result.bestFeasiblePlan,result.input.arrivals,
-                                     config.epochs,result.input,config).
+    Attempt dynamicResult := RunDynamicEpochs(result.bestFeasiblePlan,result.input.arrivals,
+        effectiveConfig.epochs,result.input,effectiveConfig).
+    IF dynamic startup fails before returning an epoch result
+        dynamicResult := {status:startup_failure,reason,previous:result.bestFeasiblePlan,
+                          pending:result.bestFeasiblePlan.unservedOrders,epochRecords:empty}.
     RETURN initialDecomposition=result,dynamicResult.
     # Dynamic routing starts from the validated selected-route Plan.
+    # Each epoch has its configured solve/deadline limits. Static search-budget
+    # exhaustion does not silently cancel the separately scheduled dynamic phase.
 
 TERMINATION
-    Restricted LP and quadratic-pool values are ineligible for bound-based pruning.
+    Restricted LP and integer-pool values are ineligible for bound-based pruning.
     Such pruning requires a verified full-model bound; none is supplied here.
     Equal cost sequences, integer pool weights, a nonnegative support objective
         and numerical solver termination are not interchangeable stopping tests.

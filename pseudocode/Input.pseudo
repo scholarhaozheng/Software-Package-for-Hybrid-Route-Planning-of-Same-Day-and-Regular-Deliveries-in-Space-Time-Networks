@@ -18,21 +18,40 @@ PROCEDURE LoadCase(directory,selection,config)
         create one stable order ID, type regular/same-day and submission time
         record pickup/delivery windows, locations, size and service eligibility
         attach transfer/sharing permissions and declared unserved penalty
+        apply explicitly configured transfer/sharing overrides to these records;
+            otherwise retain the file values under the declared precedence rule
+        store original and effective permissions; the network uses effective ones
         create r+/r- fragment IDs only as views of this same order
     initialOrders := orders visible at config.initialDecisionTime
     arrivals := remaining orders sorted by (submittedAt,stableOrderId)
     check that all required cost weights, durations and time-grid rules are set
+    require explicit capacityLoadPolicy in {paper_unit,source_RS_unit}
+    require order size=1 for these unit-package policies and capacities >= 1
+    IF capacityLoadPolicy=paper_unit: require every effective sharing flag is true
+    # source_RS_unit reserves the carrier's full capacity for a no-sharing order.
+    # An unsupported size/load policy is rejected, never silently approximated.
+    require finite costs, weights, penalties, durations and load/duty data with
+        the declared signs; reject any non-finite accumulated cost during use
+    configurationSignature := hash all operational, cost, network and selection
+        settings; exclude mutable runtime budgets and per-epoch solver state
     return InputDataset{orders:initialOrders,vehicles,arrivals,
-                        selectedFiles,configuration:config}
+                        fullOrderRegistry:orders,selectedFiles,
+                        configuration:config,configurationSignature,
+                        dynamicState:none,fullInput:none}
 
 PROCEDURE ReadArrivals(arrivals,decisionTime,seenIds)
     records := all records with submittedAt <= decisionTime and ID not in seenIds
     return records, seenIds union IDs(records)
 
-PROCEDURE OrdersForEpoch(knownOrders,previousPlan,decisionTime)
+PROCEDURE OrdersForEpoch(knownOrders,previousPlan,decisionTime,state)
     retain previously accepted unfinished orders as mandatory service
     include visible pending/unserved orders with a remaining admissible window
-    exclude completed service from new demand while retaining its committed history
+    exclude state.completedOrdersAtBoundary from residual demand while retaining
+        its committed history; ongoing irrevocable delivery may finish after ImT
+    completed := state.completedOrdersAtBoundary
+    report actual completed service at ImT using completedOrdersAtImplementation
+    retain all historical order metadata in the full-plan validation registry;
+        removing a completed order from demand must not erase its path identity
     classify expired requests explicitly; do not silently remove accepted work
     return mandatory, optional, completed, expired
 

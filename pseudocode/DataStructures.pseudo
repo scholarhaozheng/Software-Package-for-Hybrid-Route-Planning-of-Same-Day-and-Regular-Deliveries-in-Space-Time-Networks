@@ -1,8 +1,16 @@
-PURPOSE Define the paper's separate vehicle/package routes and shared interfaces.
+PURPOSE Define separate vehicle/package routes, carrier flow and shared interfaces.
 INPUT selected case, space-time catalog, route and solver records
 OUTPUT immutable identities, route coefficients, plans and search records
 REFERENCES Point.cs; Arc.cs; ClassName/*.cs; DistinctItemComparer*.cs
 
+RECORD Order
+    stableId, category, submittedAt, pickup, delivery, pickupWindow, deliveryWindow
+    size=1, originalPermissions, effectiveTransferAllowed, effectiveSharingAllowed
+    unservedPenalty, rejectionEligibility, acceptanceEpoch, fragmentIds
+    RS[stableId] is 1 iff effectiveSharingAllowed; sharing[stableId] is its boolean alias.
+RECORD PhysicalVehicle
+    stableId, mode, zone, origin, returnState, availability, capacity, dutyLimit
+    schedule, allowedNetwork, travelDurationConvention, costConvention
 RECORD Point
     fullId, pointType, layerType, x, y, serviceState
 RECORD TimeWindow
@@ -16,12 +24,16 @@ RECORD SpaceTimeVertices
 RECORD Arc
     recordId, ownerType, ownerId, family, arcType, tail, head
     duration, value, supportKey, serviceEvents, catalogId
+RECORD Network
+    catalogs, historyCatalog, sources, sinks, adjacency, compatibility
+    rulesetId, configuration, input, inputFingerprint, catalogSignature
+    modelOwnerIds, modeledVehicleIds, remainingOrFullDuty, carrierGraph
 RECORD VehicleRoute
-    routeId, physicalVehicleId, orderedArcIds, cost, duration
-    g[vehicle], serviceIncidence d[order], endpointIncidence B[stateTransition]
+    kind=vehicle, routeId, physicalVehicleId, orderedArcIds, cost, duration
+    g[vehicle], serviceIncidence d[order], arcIncidence B[vehicleActionId]
 RECORD PackageRoute
-    routeId, orderId, orderedArcIds, cost, coverage d[order]
-    endpointIncidence b[stateTransition], fragments, transferEvents, isUnserved
+    kind=package, routeId, orderId, orderedArcIds, cost, coverage d[order]
+    arcIncidence b[packageArcId], fragments, transferEvents, isUnserved
     A complete package route has one master variable even when stored as r+/r-.
 RECORD SplitRoute
     routeId, ownerId, kind, arcIds, serviceIncidence, endpointIncidence, cost
@@ -36,36 +48,96 @@ RECORD BranchNode
     vehicleBranches, packageBranches, pool, status, branchSignature
     Node is an alias of BranchNode; nodeId is a reporting alias of id.
     bound: optional value with the scope/certificate that supplied it
-RECORD Plan
-    vehiclePaths, packagePaths, assignments, acceptedOrders, unservedOrders
-    cost, modelIdentity, status, input
+RECORD CarrierState
+    orderId, packageVertexId, carrierId or permittedTerminalId, handlingPhase
+    Complete service state and time are retained; equal coordinates do not
+        authorize a transfer or change the physical carrier.
+RECORD CarrierEdge
+    edgeId, orderId, tail, head, packageArcId
+    requiredVehicleActions, capacityOccupancy, isUnserved, serviceEvents
+RECORD CarrierGraph
+    states, edges, sourceByOrder, sinkByOrder, epochSignature, boundarySignature
+    fixedRowDomain, projectionIndex, activationIndex, capacityIndex
+    vehicleActions, boundary, balanceRhs, signature, rowDomainSignature
+    ownerIds, modeledVehicleIds, load[order,vehicle], purpose
+    Derived from the complete epoch catalogs, not the current route pool.
+RECORD CarrierAssignment
+    edgeValues, carrierGraphSignature, epochSignature, boundarySignature, serviceEvents
+    References its immutable carrier graph; selected edges retain model identity.
+RECORD FullPlan
+    vehiclePaths, packagePaths, carrierAssignment, assignments
+    acceptedOrders, unservedOrders, cost, modelIdentity, status, input
+    encoding=full_horizon; committedHistory; validationContext
+    modelObjective, objectiveScope, omittedHistoryCost
+    Plan is an alias of FullPlan. Only a validated FullPlan may be activated.
+RECORD ResidualCandidate
+    vehiclePaths, packagePaths, carrierValues, carrierAssignment
+    encoding=residual, dynamicState, residualInput, catalogSignature
+    modelObjective, objectiveScope, physicalCost, validationContext
+    This is not a Plan; it excludes the immutable committed history.
+RECORD RawCandidate
+    encoding in {full_horizon,residual}, selected arcs/columns, carrierValues
+    modelObjective, objectiveScope, input, catalogSignature, validationContext
+    carrierGraph, vehiclePaths, packagePaths, carrierAssignment, status
+    modelIdentity
+    Extracted solver values are not a validated physical plan.
+RECORD PricingCandidate
+    kind, ownerId, orderedArcIds, catalogSignature, branchSignature
+    locallyValidated, physicalCost, coefficients, signatures, tag
+    vehiclePath or packagePath, input, network, carrierGraph
+    encoding, objectiveScope
+    cost aliases physicalCost; physicalVehicleId/orderId aliases ownerId by kind.
+    A locally valid route can enter a pool without being a complete FullPlan.
 RECORD DynamicState
     previousPlan, decisionTime, implementationTime, completedPrefix
     inProgressArcs, residualSources, onboardOrders, acceptedUnfinishedOrders
+    committedHistory, committedPhysicalCost, boundaryServiceState
+    completedOrdersAtImplementation, completedOrdersAtBoundary
+    committedPrefix, historyOrders, historyCatalog, completedPackagePaths
+    committedDuty, remainingDuty, currentCarriers, signature, executionVersion
+    closedVehicleIds, modeledVehicleIds
+    committedHistory bundles immutable prefix paths, carrier states and metadata.
 
 INTERFACE RESULT RECORDS
-    InputDataset{orders,vehicles,arrivals,selectedFiles,configuration}
-    ArcResult{incumbent,objective,solverBound,status,arcMaps,assignments,plan,scope}
-    MasterResult{status,solverStatus,objective,weights,duals,isIntegral,
+    InputDataset{orders,vehicles,arrivals,selectedFiles,configuration,
+                 fullOrderRegistry,dynamicState,fullInput,configurationSignature,
+                 activeOrderIds,completedOrderIds,currentPenaltyOrderIds,catalog,
+                 carrierGraph,carrierGraphPurpose,validationOrderIds}
+    ArcResult{incumbent,objective,modelObjective,objectiveScope,solverBound,status,
+              arcMaps,carrierValues,carrierGraph,assignments,plan,scope,encoding,
+              modelPaths,input,network,configuration,catalogSignature}
+    objective aliases modelObjective; plan.cost is the validated full-plan cost.
+    MasterResult{status,solverStatus,objective,modelObjective,weights,rawRowDuals,duals,isIntegral,
                  fractionalCandidate,primalResidual,integralityResidual,
-                 poolSignature,rowSignature,scope}
+                 poolSignature,rowSignature,carrierValues,carrierGraph,
+                 routeWeightsIntegral,carrierValuesIntegral,graphSignature,
+                 branchSignature,terminationReason,scope}
     columnWeights aliases weights; dualsByRowKey aliases duals.
-    QuadraticResult{status,objective,weights,plan,bound,scope,
-                    routePoolSignature,branchSignature}
-    VehiclePricingResult{candidate,referenceRouteId,pricingObjective,solverStatus,
+    QuadraticResult{status,objective,modelObjective,weights,carrierValues,plan,bound,scope,
+                    poolSignature,branchSignature,solverStatus,physicalCost}
+    VehiclePricingResult{candidate,physicalVehicleId,pricingObjective,solverStatus,
                          solverLowerBound,physicalCost,signatures}
+    vehicleId aliases physicalVehicleId.
     PackagePricingResult{candidate,pricingObjective,pricingStatus,pricingSolverBound,
                          physicalPackageCost,supportStatus,supportObjective,
                          supportingVehiclePaths}
     SplitResult{bestFeasiblePlan,status,pool,nodeHistories,initialSolutions,input,
                 scope,globalLowerBound=unknown,relativeGap=unknown,unresolvedNodes}
-    PricingBatch{results,candidates,diagnostics,status,counter,signatures}
+    PricingBatch{results,candidates,diagnostics,status,counter,signatures,dualSnapshot}
     AdmissionResult{pool,inserted,duplicates,rejected,
                     hasNegativeDuplicate,hasContractFailure}
+    BranchResult{status,zeroChild,oneChild,reason,diagnostics}
+    Each child records active, branch_infeasible or contract_failure; an empty
+        restricted pool alone does not establish full-node infeasibility.
     RoutePool{vehicleRoutes,packageRoutes,g,dVehicle,dPackage,B,b,costs,
               A,A_transpose,B_transpose,routes,combinedRoutes,signature,
-              catalogSignature,configuration}
+              catalogSignature,configuration,input,network,carrierGraph,
+              encoding,objectiveScope}
+    RuntimeBudget{monotonicStart,elapsedLimit,remaining()}
+    Each solver call uses min(callLimit, runtimeBudget.remaining()). A node
+        shares the case budget; a dynamic epoch has its own shared epoch budget.
     Unavailable objectives/solutions are none. A solver status alone is not a Plan.
+    A maximum constraint or integrality residual over an empty family is zero.
 
 PROCEDURE VertexEqual(left,right)
     compare owner type/id, full point identity, service state and time
@@ -92,6 +164,9 @@ PROCEDURE CheckViews(pool)
     REQUIRE every r+/r- fragment points to exactly one complete package route
     REQUIRE forward/transposed A and B views agree, absent coefficients = 0
     REQUIRE service incidence dVehicle is distinct from physical ownership g
+    REQUIRE B uses immutable physical-vehicle action IDs and b uses complete
+        package-arc IDs, including connectors and the unserved choice
+    REQUIRE carrier graph/row domains agree with the epoch and boundary signatures
     REQUIRE coefficients and costs recompute from the same original arc records
     return valid
 

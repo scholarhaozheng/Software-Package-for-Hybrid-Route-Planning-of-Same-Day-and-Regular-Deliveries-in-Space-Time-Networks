@@ -3,25 +3,38 @@ INPUT ArcResult, validated Plan or validated PricingCandidate; initialization ta
 OUTPUT vehicle/package routes, ownership, coverage, service incidence and arc costs
 REFERENCES A_B_generator.Generating_a_and_b; paper Eqs. 18-31
 
-PROCEDURE ExtractSplitColumns(solution,initializationKind)
-    IF solution is an ArcResult or Plan
-        REQUIRE it contains a validated feasible Plan
-        vehiclePaths := all physical vehicle paths in that plan
-        packagePaths := all complete package paths in that plan
+PROCEDURE ExtractSplitColumns(solution,initializationKind,columnContext=none)
+    IF solution is an ArcResult
+        REQUIRE solution.plan is a validated FullPlan
+        columnContext := solution's model input, network, carrier graph and encoding
+        REQUIRE solution.modelPaths use the same encoding, catalog and boundary
+            as solution's arc model and the target route pool
+        vehiclePaths,packagePaths := solution.modelPaths
+        # A residual model's columns exclude committed prefixes and completed
+        # owners even though its exported FullPlan contains that history.
+    ELSE IF solution is a FullPlan
+        REQUIRE it is validated and columnContext is explicitly supplied with
+            encoding=full_horizon and a fixed input/network/carrier graph
+        vehiclePaths := its modeled physical vehicle paths
+        packagePaths := its modeled complete package paths
+        omit historical owners outside this full-horizon model's owner set
+        use an ArcResult with modelPaths for residual column extraction
     ELSE IF solution is a PricingCandidate
         REQUIRE its actual owner path passes its local path/duty/branch checks
+        columnContext := solution's generating input/network/carrier graph/encoding
         vehiclePaths := its vehicle path if present, otherwise empty
         packagePaths := its complete package path if present, otherwise empty
         do not require an independently priced path to be a complete global Plan
     ELSE: return contract failure
+    source,sink := columnContext.network.sources,columnContext.network.sinks
     result := empty RoutePool
     FOR each (k,selected vehicle arcs) in vehiclePaths
         path := TracePath(selected vehicle arcs,source[k],sink[k])
         cost := sum(a in path) arcCost[k,a]
         g[l,kPrime] := 1 iff kPrime == k
-        dVehicle[l,r] := service indicator of order r on path
-            under the same paper definition used by master/pricing
-        B[l,s] := incidence of supported state transition s on path
+        dVehicle[l,r] := service indicator of order r on path, retained for
+            source correspondence/reporting, not a whole-order carrier assignment
+        B[l,m] := 1 iff original physical-vehicle action m occurs in path
         emit VehicleRoute(l,k,path,cost,duration,g,dVehicle,B)
         retain a valid zero-cost unused vehicle route
     FOR each (r,selected package arcs) in packagePaths
@@ -29,10 +42,13 @@ PROCEDURE ExtractSplitColumns(solution,initializationKind)
         path := TracePath(complete package arcs,source[r],sink[r])
         cost := sum(a in path) arcCost[r,a]
         dPackage[q,rPrime] := 1 iff rPrime == r
-        b[q,s] := incidence of supported state transition s on path
+        b[q,a] := 1 iff original package arc a occurs in path
+            include every catalog arc, including connectors and unserved arcs
         isUnserved := path uses the paper unserved choice
         emit PackageRoute(q,r,path,cost,dPackage,b,fragments,transfers,isUnserved)
         retain an unserved route as a penalized route choice, not physical service
+    attach columnContext's input, network, configuration, encoding, objective scope,
+        catalog signature and shared epoch carrier graph to result
     populate A/B dictionary views using the semantic mapping below
     CheckViews(result)
     return result
@@ -69,5 +85,7 @@ NOTES
     A maps to service/coverage by route kind; B maps to that kind's arc incidence.
     Keep g,dVehicle,dPackage,B,b explicit when exposing A/A_transpose and
     B/B_transpose dictionaries.
-    Independent pricing supplies locally feasible paths. A selected solution
-    becomes an executable Plan after the global carrier/capacity audit.
+    SupportKey is used to construct compatible carrier edges; it never replaces
+    physical-vehicle action identity in master rows or dual coefficients.
+    Independent pricing supplies locally feasible paths. Selected routes and
+    their integral carrier flow become a Plan only after global validation.

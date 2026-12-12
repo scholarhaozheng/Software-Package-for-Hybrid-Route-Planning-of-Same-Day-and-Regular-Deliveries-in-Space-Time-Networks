@@ -1,8 +1,28 @@
-PURPOSE Generate the paper's vehicle and package space-time layers at an epoch.
-INPUT InputDataset and time-grid, cost, operational and commitment configuration
-OUTPUT complete arc catalogs, adjacency, source/sink and transfer metadata
+PURPOSE Generate vehicle/package space-time layers and check individual paths.
+INPUT InputDataset, effective configuration and optional committed boundary state
+OUTPUT arc catalogs, adjacency, sources/sinks and local path-validation reports
 REFERENCES RoadNetwork.GetArc; paper arc tables and Eqs. 1-4, 17
 RULE CATALOG ../specs/NETWORK_RULES.md
+
+PROCEDURE ResolveEffectiveConfiguration(input,config=none)
+    effective := config if supplied, otherwise input.configuration
+    REQUIRE effective exists and has one immutable operational/cost signature
+    REQUIRE input configuration and every supplied catalog use that signature;
+        budgets, encoding, carrierGraphPurpose and epoch state have separate contexts
+    REQUIRE finite nonnegative rates, objective weights, penalties and durations
+    REQUIRE positive vehicle capacities and valid availability/duty/window bounds
+    REQUIRE a valid time grid, zero-time state order or cycle-elimination policy,
+            transfer/sharing rules and every required mode/zone/schedule setting
+    REQUIRE declared feasibility, integrality, objective and reduced-cost tolerances
+    REQUIRE each solver/node/epoch limit is valid or explicitly unlimited
+    REQUIRE effective.runtimeBudget is the shared remaining solve budget
+    IF effective.encoding is absent AND input.dynamicState is absent
+        effective.encoding := full_horizon
+    IF effective.encoding == residual: REQUIRE input.dynamicState exists
+    IF input.dynamicState exists
+        REQUIRE encoding is exactly full_horizon or residual
+        REQUIRE committed records retain their original cost/rule identity
+    return effective
 
 PROCEDURE TravellingCost(firstPoint,secondPoint,convention)
     IF convention == retained_coordinate_network
@@ -12,8 +32,9 @@ PROCEDURE TravellingCost(firstPoint,secondPoint,convention)
         return declared distance,mode-specific travel duration,generalized cost
 
 PROCEDURE AddTimedArc(owner,family,i,t,j,duration,cost,catalogs)
-    tPrime := t + duration
-    REQUIRE duration >= 0 and both endpoints lie on the declared time grid
+    REQUIRE duration and cost are finite; duration >= 0
+    tPrime := checked sum(t,duration)
+    REQUIRE both endpoints lie on the declared time grid and within its horizon
     REQUIRE endpoint states, windows, mode and zone satisfy the family rule
     create immutable recordId and full owner/state/time endpoint identities
     preserve distinct family records even when their endpoint coordinates coincide
@@ -22,12 +43,17 @@ PROCEDURE AddTimedArc(owner,family,i,t,j,duration,cost,catalogs)
     return record
 
 PROCEDURE BuildNetwork(input,config)
+    config := ResolveEffectiveConfiguration(input,config)
     orders := input.orders; vehicles := input.vehicles
+    modeledVehicleIds := all physical vehicle IDs
+    IF input.dynamicState exists AND config.encoding == residual
+        modeledVehicleIds := modeledVehicleIds minus input.dynamicState.closedVehicleIds
+    modelOwnerIds := {vehicle:modeledVehicleIds,package:IDs(orders)}
     catalogs := empty owner-indexed maps and adjacency
     rules := paper_catalog from RULE CATALOG
     instantiate arrival, departure and passing states at each service location
     instantiate vehicle origins/returns, terminals, transfer states and virtual ends
-    FOR each physical vehicle k
+    FOR each physical vehicle k in modeledVehicleIds
         apply ADR zone/reachability or LT terminal/schedule restrictions
         enumerate all rule-permitted point pairs and departure times
         instantiate vehicle families 1..13:
@@ -35,40 +61,75 @@ PROCEDURE BuildNetwork(input,config)
             wait-load I/II, wait-unload I/II, transfer I/II, unused
         for every instance derive endpoints, windows, duration and cost from rules
         AddTimedArc for every feasible instance
-    FOR each order r
+    FOR each active order r
         enumerate its permitted service/terminal states and departure times
         instantiate package families 1..15:
             start, end, travel, loaded, unloaded, dwelling,
             wait-pickup I/II, wait-dropoff I/II, transfer I/II, unserved,
             carried-through pickup, carried-through dropoff
         permit handover only at declared locations/times and when allowed for r
-        add its unserved arc with penalty pi[r] unless service is already committed
+        add its unserved arc with penalty pi[r] only when rejection is permitted
         AddTimedArc for every feasible instance
         mark families 3..10,14,15 as the supported carriage subset A_phi[r]
-    create one super-source/sink per owner joining all legal start/end times
+    create one super-source/sink per modeled owner joining its legal start/end times
         so its total layer flow is one, not one unit at each possible start time
     build compatible package/vehicle arc mapping using full state transitions
-    IF input carries DynamicState
-        preserve committed records and residual sources supplied by that state
-        disallow new departures before release of an in-progress vehicle
-    return catalogs with ordered indexes, ruleset ID, costs and input fingerprint
+    IF input.dynamicState exists
+        state := input.dynamicState
+        preserve an immutable history catalog separately from newly generated arcs
+        reuse historical identities for regenerated committed actions by full stable
+            owner/action/family/state/time key; verify all immutable fields agree
+        do not merge different family/action records merely because endpoints agree
+        IF config.encoding == residual
+            use boundary sources for modeled vehicles and accepted unfinished packages
+            give each new optional package its legal own-origin start choices, clipped
+                by implementationTime, submission time and its original pickup window
+            omit package owners completed in the committed closure from new demand
+            omit already-performed pickup/delivery/transfer events from residual work
+            preserve onboard carrier identity, load and incomplete transfer state
+            disallow departures before each owner's boundary release time
+            use residual duty allowances; never add a second pickup for onboard work
+            tag zero-cost boundary source connectors as assembly-only wrappers
+        ELSE
+            include every fixed historical/ongoing arc needed by modeled full paths
+            retain complete package histories of omitted completed owners externally
+    remainingOrFullDuty := input.dynamicState.remainingDuty for a residual network,
+        otherwise the original full vehicle duty allowances
+    catalogSignature := immutable hash of current modeled records, owner domains,
+        operational/cost identity and boundary; retain the history catalog separately
+    return Network{catalogs,historyCatalog,sources,sinks,adjacency,compatibility,
+                   modelOwnerIds,modeledVehicleIds,remainingOrFullDuty,
+                   rulesetId,input,configuration:config,catalogSignature,inputFingerprint}
 
 PROCEDURE ImportLocalCatalog(originalRecords,config)
     preserve original record identities, endpoint decorations, times and costs
     map roles using RULE CATALOG without manufacturing absent source records
     return catalog with rulesetId=retained_source and an explicit coverage report
 
-PROCEDURE CheckPath(orderedArcs,source,sink,config)
+PROCEDURE CheckPath(orderedArcs,source,sink,config,pathContext)
+    REQUIRE pathContext identifies owner, catalog, full/residual mode,
+            boundary service state, required local events and duty allowance
+    IF orderedArcs is empty
+        return valid only for a declared completed/idle residual owner with
+            source=sink, no remaining service and no missing return obligation
     REQUIRE first tail == source and last head == sink
     REQUIRE consecutive arcs join at identical owner/state/time keys
-    REQUIRE every arc belongs to the declared catalog and satisfies its rule
-    REQUIRE no repeated record or disconnected selected component
-    check service order, time windows and sum of vehicle arc durations <= dutyLimit
-    validate transfer pairs and support/load through ValidatePlan for coupled paths
+    REQUIRE every arc belongs to pathContext.catalog and satisfies its family rule
+    REQUIRE no repeated record, forbidden zero-time cycle or disconnected component
+    replay this owner's service events from pathContext.boundaryServiceState
+    check event precedence, requiredLocalEvents, windows and permitted state changes
+    # Physical unloading completion supplied by carrier handling is checked by the
+    # coupled validator, not inferred from a package ending-at-arrival connector.
+    FOR a vehicle path: check summed durations <= pathContext.dutyAllowance
+    FOR an unserved package choice: require that exact declared penalty connector
     return valid or a failed condition with its record IDs
+    # This local checker never calls ValidatePlan or another coupled validator.
+    # Carrier support, inter-owner transfer balance and capacity are checked once
+    # by the enclosing residual/full-plan validator.
 
 ASSUMPTIONS
     Zero-time connectors follow a declared state order. Catalogs without such an
     order require cycle-elimination constraints to obtain connected paths.
-    Use the endpoint/index conventions in RULE CATALOG for generation and matching.
-    ImportLocalCatalog preserves the records and costs produced by the C# builder.
+    Full validation uses the union of immutable history and current arc catalogs.
+    An epoch's residual network does not replace the original path origins in the
+    assembled full plan. ImportLocalCatalog retains the C# builder's actual costs.

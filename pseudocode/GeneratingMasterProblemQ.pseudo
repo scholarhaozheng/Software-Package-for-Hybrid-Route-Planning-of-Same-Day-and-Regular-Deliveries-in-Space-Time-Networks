@@ -1,46 +1,35 @@
-PURPOSE Specify the paper's nonlinear split-route master P2 over a selected pool
-    as an optional reference solve, separate from the linearized RMP controller.
-REFERENCES Paper Eqs. 18--21; GeneratingMasterProblemQ.cs.
-NOTES This binary P2 solve uses physical-vehicle ownership and validates the
-    resulting plan. Its solver bound applies to the selected route pool.
-INPUT split route pool, vehicle capacities, node restrictions, input and config.
-OUTPUT feasible physical plan if found; objective and bound scoped to this pool.
+PURPOSE Provide the historical companion-master entry point for a binary route-pool solve.
+INPUT route pool, capacities, node restrictions, input and configuration
+OUTPUT validated FullPlan if found, model objective and restricted-pool solver status
+REFERENCES GeneratingMasterProblemQ.cs; paper nonlinear P2, Eqs. 18-21.
+FORMULATION This entry point delegates to the specified carrier-flow MILP.
+    It is not the paper's nonlinear P2 and does not use its product model as a
+    fallback capable of returning an operational plan.
 
 PROCEDURE SolveQuadraticPool(pool,capacity,node,input,config)
-    Validate the same d[q,r],g[l,k],d[l,r],b coefficients as BuildSplitMaster.
-    Remove routes forbidden by node; create binary x[l],x[q].
-    One x[q] selects the complete package path, including both stored fragments.
-    objective := etaK*SUM_l c_l*x[l] + etaR*SUM_q c_q*x[q].
-    FOR every parent order r: add SUM_q d[q,r]*x[q] = 1.
-    FOR every physical vehicle k: add SUM_l g[l,k]*x[l] = 1.
-    FOR every current vehicle route l and complete supported transition
-        loadProduct := SUM_r (
-            SUM_q b[q,matching package endpoints and times]*d[q,r]*x[q])
-            * d[l,r]*x[l].
-        add loadProduct <= capacity[owner(l)]
-             * b[l,matching vehicle endpoints and times]*x[l].
-    Preserve the paper's state matching, unserved penalties and unused routes.
-    Enable nonconvex quadratic solving when required by the chosen solver.
-    Optimize within config.limits.referenceMaster.
-    Record solverStatus, objective bound and incumbent availability separately.
-    IF no incumbent exists
-        RETURN QuadraticResult{status,scope=restricted_P2_pool,plan=none}.
-    Check all binary, coverage, ownership and nonlinear-capacity residuals.
-    plan := ReconstructPlan(pool,x,input,config).
-    IF ValidatePlan(plan,input,config) fails: RETURN invalid_reference_solution.
-    RETURN QuadraticResult{status,plan,physicalCost=plan.cost,objective,bound,
-        scope=restricted_P2_pool,routePoolSignature,branchSignature}.
+    limits := config.limits.referenceMaster.
+    result := SolveSplitMaster(pool,capacity,node,binary,limits).
+    # SolveSplitMaster clips timeLimit to runtimeBudget.remaining() at each call.
+    IF result has no integral x/f incumbent
+        return QuadraticResult{status=result.status,plan=none,
+            scope=restricted_carrier_route_pool}.
+    plan := ReconstructPlan(pool,result.weights,input,config,result.carrierValues).
+    IF plan is none or fails ValidatePlan: return invalid_reference_solution.
+    return QuadraticResult{status=result.status,plan,physicalCost=plan.cost,
+        modelObjective=result.modelObjective,weights=result.weights,
+        carrierValues=result.carrierValues,solverStatus=result.solverStatus,
+        scope=restricted_carrier_route_pool,poolSignature,branchSignature}.
+    The function name is retained for callers; no quadratic products are constructed.
 
 PROCEDURE CompareBinaryPoolModels(pool,capacity,node,input,config)
-    linearized := SolveIntegerPool(pool,capacity,node,input,config).
-    nonlinear := SolveQuadraticPool(pool,capacity,node,input,config).
-    IF either solve is unfinished: RETURN comparison_open with both statuses.
-    Compare feasible plans and objectives under identical route/cost/branch inputs.
-    If both are solved globally, their binary-pool optimum should agree within
-        tolerance because the three w inequalities enforce the product exactly.
-    RETURN agreement or coefficient/solver discrepancy with evidence.
+    first := SolveIntegerPool(pool,capacity,node,input,config).
+    second := SolveQuadraticPool(pool,capacity,node,input,config).
+    Compare only identical carrier-graph,route,cost and branch inputs.
+    If either solve is limited or lacks a valid plan, return comparison_open.
+    If both terminate optimally, compare model objectives within tolerance.
+    This checks two entry points to the same MILP, not equivalence to paper P2.
+    return agreement or interface/solver discrepancy.
 
 TERMINATION
-    A solver bound applies to the restricted route pool, not the full decomposition.
-    A validated integer feasible plan can improve the decomposition incumbent.
-    Control uses the current solution and its validated objective.
+    A validated integer plan may improve the current incumbent.
+    Any reported solver bound belongs only to its identified restricted model.

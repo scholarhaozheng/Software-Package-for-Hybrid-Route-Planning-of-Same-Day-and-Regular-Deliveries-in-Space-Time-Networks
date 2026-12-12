@@ -4,10 +4,12 @@ OUTPUT assignment eligibility and explicit optional screening scope
 REFERENCES OrderManager.Generating_Ordr_Assgnmnt_Constr; periodic order assignment
 
 PROCEDURE ScreenNewOrders(newOrders,priorPlan,ImT,newModel)
-    state := SnapshotCommittedState(priorPlan,ImT)
+    state := newModel.input.dynamicState
+    REQUIRE state.previousPlan == priorPlan and state.implementationTime == ImT
+    REQUIRE state is the same snapshot used to build newModel's residual catalog
     FOR each visible uncommitted order r
         candidates := empty set
-        FOR each physical vehicle k
+        FOR each physical vehicle k and admissible service fragment of r
             start := state.residualSources[k]
             earliestReach := start.releaseTime + admissible travel-time lower bound
                 from start.position to an allowed pickup/transfer entry for r
@@ -17,13 +19,17 @@ PROCEDURE ScreenNewOrders(newOrders,priorPlan,ImT,newModel)
             IF modeAllowed AND deadlinePossible AND onwardPossible
                 add k to candidates
             ELSE
-                prohibit that k/r service assignment in newModel
+                fix only the carrier-edge variables for the disproven fragment
+                    to zero in newModel; retain the fixed carrier graph and rows
+                inability to serve r end-to-end does not forbid k from carrying
+                    another feasible segment of a legal transfer chain
         IF candidates is empty and no legal multimodal chain can serve r
             allow only r's unserved choice; record reason=unreachable
         ELSE
             preserve all candidate assignments for the coupled routing solve
         IF newModel.configuration.enableNeighborhoodHeuristic
             screen candidates using the declared route-distance/time neighborhood
+            apply exclusions through carrier-edge bounds, preserving row identities
             record excluded assignments and scope=screened_search
             never apply the screen to accepted unfinished service obligations
     return newModel with eligibility records and scope

@@ -1,55 +1,191 @@
-PURPOSE Reconstruct executable plans and export paper-method routes and metrics.
-INPUT arc solutions or integral route selections, catalog, case and configuration
-OUTPUT validated Plan, route/metric tables and solver/search records
+PURPOSE Assemble full executable plans and validate routes, carriers and costs.
+INPUT integral route/arc selections, solved carrier flows, epoch input and config
+OUTPUT validated FullPlan or failure diagnostics; route, metric and solver records
 REFERENCES Program.Generating_Results/Generating_Master_Results;
            Generating_TS_RS_results; Y_to_notation; GeneratingRoutes
+INTERFACES FinalizeCandidate; AssembleFullPlan; ValidateResidualCandidate; ValidatePlan
 
-PROCEDURE ReconstructPlan(pool,weights,input,config)
-    IF any route weight is outside integer tolerance
-        record reason=fractional; return none
-    REQUIRE exactly one selected physical route per vehicle, including unused
-    REQUIRE exactly one complete selected package route per order, including unserved
-    obtain ordered original arc records from selected routes
-    join stored package fragments at identical transfer location/time
-    assignments := ReconstructCarriers(vehiclePaths,packagePaths,input,config)
-    IF no consistent assignments exist: record support diagnostic; return none
-    acceptedOrders := orders with a complete physically served package path
-    unservedOrders := orders whose selected package route is the unserved choice
-    cost := etaK*sum(selected vehicle path costs)
-          + etaR*sum(selected package path costs)
-    plan := Plan{vehiclePaths,packagePaths,assignments,acceptedOrders,
-                 unservedOrders,cost,modelIdentity,status:reconstructed,input}
-    IF ValidatePlan(plan,input,config): return plan
-    return none with validation report
+PROCEDURE ReconstructPlan(pool,weights,input,config,carrierValues)
+    config := ResolveEffectiveConfiguration(input,config)
+    IF any route weight is outside integrality tolerance: return none,reason=fractional
+    REQUIRE exactly one selected route per modeled physical vehicle
+    REQUIRE exactly one selected package choice per active order, including unserved
+    obtain ordered original arc records from the selected routes
+    join stored pickup/delivery fragments only at identical transfer state/time
+    raw := RawCandidate{encoding:pool.encoding,vehiclePaths,packagePaths,
+        carrierValues,carrierGraph:pool.carrierGraph,input,
+        modelObjective:weighted selected-route cost,objectiveScope:pool.objectiveScope,
+        catalogSignature:pool.catalogSignature,
+        modelIdentity:selected pool and solved carrier-value signatures,
+        status:integral_route_selection}
+    return FinalizeCandidate(raw,input,config)
 
-PROCEDURE ReconstructCarriers(vehiclePaths,packagePaths,input,config)
-    FOR each selected supported package arc (r,a)
-        enumerate selected compatible vehicle arcs by full endpoint/state/time key
-        create binary carrier[k,r,a] only for compatible physical vehicles
-        require sum(k) carrier[k,r,a] = 1
-    FOR each vehicle movement/handling/waiting state transition
-        require total assigned package load <= that vehicle's Cp
-    keep carrier continuity between adjacent package arcs unless a legal
-        transfer state/time permits a carrier change
-    preserve onboard/current-carrier commitments supplied by input.dynamicState
-    solve this finite assignment-feasibility problem with zero objective
-    return assignments if feasible, otherwise none
+PROCEDURE FinalizeCandidate(raw,input,config)
+    Any failed extraction, requirement or check below returns none with its
+        stage/record diagnostics; never return a partially assembled plan.
+    IF raw is none: return none with reason=no_candidate
+    config := ResolveEffectiveConfiguration(input,config)
+    REQUIRE raw.encoding in {full_horizon,residual}
+    REQUIRE catalog, operational configuration, cost and boundary signatures agree
+    REQUIRE selected route/arc and carrier values satisfy integrality tolerances
+    assignment := ExtractCarrierAssignment(raw.carrierValues,raw.carrierGraph)
+    IF extraction fails: return none with carrier diagnostics
+    raw.carrierAssignment := assignment
+    IF raw.encoding == residual
+        IF ValidateResidualCandidate(raw,input,config) fails: return none with report
+    ELSE
+        verify locally that each selected full owner path has its historical source
+        verify raw objective against exactly the records represented by its model
+    fullInput := input.fullInput if supplied, otherwise input
+    plan := AssembleFullPlan(raw,input.dynamicState,fullInput,config)
+    IF assembly fails: return none with report
+    IF ValidatePlan(plan,fullInput,config) fails: return none with report
+    plan.status := validated
+    return plan
+    # Extraction and validation check the solved carrier flow. They never solve a
+    # new assignment problem to repair a routing solution. A residual candidate
+    # reaches full-plan validation only after its committed prefix is assembled.
 
-PROCEDURE ValidatePlan(plan,input=plan.input,config=input.configuration)
-    IF plan is none: return false with reason=no_plan
-    FOR each physical vehicle path and served package path
-        CheckPath(path,its source,its sink,config)
-    verify one route choice per physical vehicle and per complete order
-    verify visible orders, pickup-before-delivery, windows and allowed transfer sites
-    verify carrier support/capacity on every supported package arc and transition
-    verify every paper service-incidence and coupling row from the selected records
-    verify vehicle duty limits, mode/zone restrictions and declared LT schedules
-    REQUIRE unserved orders use only their declared penalty choice
-    REQUIRE previously accepted unfinished orders remain physically served
-    IF input.dynamicState exists: CheckCommitments(plan,input.dynamicState)
-    recomputedCost := etaK*sum(vehicle arc costs)+etaR*sum(package arc costs)
-    REQUIRE abs(recomputedCost-plan.cost) <= configured objective tolerance
+PROCEDURE ValidateResidualCandidate(candidate,input,config)
+    REQUIRE candidate.encoding == residual and input.dynamicState exists
+    state := input.dynamicState
+    REQUIRE candidate boundary signature == state.signature
+    REQUIRE vehicle/package owners equal the declared residual model owners
+    REQUIRE completedOrdersAtBoundary have no new demand or repeated service
+    FOR each residual physical vehicle and served package path
+        context := its current catalog, owner, mode=residual,
+            boundaryServiceState=state.boundaryServiceState[owner] if present,
+                otherwise the declared unpicked initial state of a new optional order,
+            requiredLocalEvents=still-unperformed events represented in this layer,
+            dutyAllowance=state.remainingDuty[owner] for a vehicle
+        REQUIRE CheckPath(path,its declared network residual source,its residual sink,
+                          config,context) passes
+    REQUIRE previously accepted unfinished packages use physical continuations
+    REQUIRE optional/unserved choices obey visibility and rejection eligibility
+    REQUIRE CheckCarrierAssignment(candidate.carrierAssignment,candidate.vehiclePaths,
+        candidate.packagePaths,input,config) passes, including exact boundary carriers
+    residualCost := RecomputePlanCost(candidate,input,config)
+    REQUIRE finite residualCost and agreement with candidate.modelObjective
+        within objective tolerance under its declared residual objective scope
     return valid or failure diagnostics
+
+PROCEDURE AssembleFullPlan(candidate,state,fullInput,config)
+    IF state is none
+        state := empty committed history/prefix, empty completed-owner set,
+            no boundary restrictions and committedPhysicalCost=0
+    REQUIRE fullInput provides original origins/returns, all active/history order
+        records and the union of immutable historical and current catalogs
+    IF candidate.encoding == residual
+        FOR each active owner
+            prefix := state.committedPrefix[owner] if present, otherwise empty
+            join prefix to its candidate continuation
+            match exact owner/state/time and service/carrier progress at the boundary
+            remove only explicitly tagged zero-cost residual source wrappers
+            reject overlap, a missing service event or a disconnected splice
+            if that owner has no physical history, restore its legal original
+                zero-cost start/source connectors from the full catalog at the
+                chosen start state/time; never invent a missing connector
+        retain immutable completed package paths and closed vehicle paths
+    ELSE
+        retain candidate full-horizon paths with their original sources
+        require their prefixes equal every modeled committed prefix
+        attach immutable complete paths only for historical owners omitted by the model
+        never prepend a prefix already present in a full-horizon path
+    replace prior provisional unserved choices with this epoch's choices
+    fullVehiclePaths,fullPackagePaths := the assembled owner paths
+    validationInput := fullInput with activeOrderIds=(fullInput.activeOrderIds if
+        present, otherwise IDs(fullInput.orders)), completedOrderIds=(the supplied
+        completed set if present, otherwise empty)
+    validationInput.carrierGraphPurpose := full_validation
+    validationInput.validationOrderIds := validationInput.activeOrderIds union
+        validationInput.completedOrderIds
+    validationConfig := full_horizon view of config with carrierGraphPurpose=full_validation
+    fullNetwork := union of immutable history and current catalogs, original sources,
+        full duty limits and modeledVehicleIds=all original physical vehicle IDs
+    fullCarrierGraph := BuildCarrierGraph(fullNetwork,validationInput,validationConfig)
+    REQUIRE graph owners equal the full validation owner set, including completed
+        historical orders; fullOrderRegistry's future metadata adds no graph owner
+    map committed and candidate carrier edges by immutable edge/state/action keys
+    join their flows at identical boundary carrier states; discard only tagged
+        zero-flow-balance boundary wrappers, not physical handover or service edges
+    for every restored original package start/source connector, restore its unique
+        carrier edge chain matching the same initial state/time and selected arc,
+        with flow 1 on that chain and 0 on alternative source realizations
+    REQUIRE each restored source realization is deterministic, zero-cost and has
+        the declared waiting/onboard initial state; never choose a new carrier here
+    REQUIRE overlapping historical edges have identical flow and service metadata
+    carrierAssignment := CarrierAssignment{edgeValues:assembled flow,
+        carrierGraphSignature:fullCarrierGraph.signature,
+        epochSignature:fullCarrierGraph.epochSignature,
+        boundarySignature:fullCarrierGraph.boundarySignature,
+        serviceEvents:selected full-graph edge service metadata}
+    fullInput := validationInput with carrierGraph=fullCarrierGraph,
+        configuration=validationConfig; no reoptimization is performed
+    acceptedOrders := orders with complete physical service in the assembled paths
+        and carrier service events; include historical completed orders
+    unservedOrders := this epoch's selected eligible penalty choices
+    omittedHistoryCost := weighted cost of immutable historical owned records absent
+        from the candidate model; exclude any prior provisional unserved penalties
+    fullCost := RecomputePlanCost(assembled paths,fullInput,config)
+    REQUIRE finite fullCost and agreement with candidate.modelObjective +
+        omittedHistoryCost under the declared objective scope
+    return FullPlan{encoding:full_horizon,vehiclePaths:fullVehiclePaths,
+        packagePaths:fullPackagePaths,carrierAssignment,assignments:carrierAssignment,
+        acceptedOrders,unservedOrders,cost:fullCost,input:fullInput,
+        committedHistory:state.committedHistory if present,
+        modelIdentity:candidate.modelIdentity,status:assembled,
+        validationContext,modelObjective:candidate.modelObjective,
+        objectiveScope:candidate.objectiveScope,omittedHistoryCost}
+    # With no dynamic state the immutable history is empty and the offset is zero.
+    # A residual objective excludes its fixed prefix. A full-horizon objective
+    # already includes every modeled prefix record; only omitted history is added.
+
+PROCEDURE RecomputePlanCost(object,input,config)
+    vehicleCost := sum of all selected owned physical-vehicle arc costs
+    packageCost := sum of all selected owned physically served package arc costs
+    penaltyCost := sum of current unserved package-choice costs, once per eligible ID
+    exclude assembly-only zero-cost connectors and archived provisional decisions
+    REQUIRE every arc cost, subtotal and weighted sum is finite
+    return etaK*vehicleCost + etaR*(packageCost + penaltyCost)
+
+PROCEDURE ValidatePlan(plan,input=none,config=none)
+    Any unmet validation requirement returns false with a specific diagnostic.
+    IF plan is none: return false with reason=no_plan
+    IF plan.encoding != full_horizon: return false with reason=requires_full_plan
+    input := input if supplied, otherwise plan.input
+    IF input is absent: return false with reason=missing_full_input
+    input := input.fullInput if supplied, otherwise input
+    config := ResolveEffectiveConfiguration(input,config)
+    config := full_horizon validation view with carrierGraphPurpose=full_validation,
+        retaining its exact operational/cost signature and runtimeBudget object
+    REQUIRE validation context uses original sources, full duty limits and the
+        complete historical/current catalogs, not residual origins or duty bounds
+    activeIds := input.activeOrderIds if present, otherwise IDs(input.orders)
+    completedIds := input.completedOrderIds if present, otherwise empty
+    expectedOrderIds := activeIds union completedIds
+    REQUIRE package-path owner IDs equal expectedOrderIds exactly
+    REQUIRE one route per physical vehicle and one complete choice per expected order
+    FOR each physical vehicle path and served package path
+        context := full catalog, owner, mode=full_horizon,
+            initial service state, requiredLocalEvents represented by its layer,
+            original full duty allowance for a vehicle
+        REQUIRE CheckPath(path,its original source,its original sink,config,context)
+    REQUIRE every accepted/current optional order was visible by its decision epoch
+        using fullOrderRegistry only for metadata, never as the demand set
+    verify pickup-before-delivery, promised windows and authorized transfer sites
+        from physical service events in paths and carrierAssignment.serviceEvents
+    REQUIRE CheckCarrierAssignment(plan.carrierAssignment,plan.vehiclePaths,
+                                   plan.packagePaths,input,config) passes
+    verify mode/zone, availability, LT schedules and original vehicle duty limits
+    REQUIRE unservedOrders are exactly this epoch's selected eligible penalty choices
+    REQUIRE completedIds have their original physical paths, not new unserved choices
+    REQUIRE all accepted unfinished orders remain physically served
+    IF input.dynamicState exists: REQUIRE CheckCommitments(plan,input.dynamicState)
+    recomputedCost := RecomputePlanCost(plan,input,config)
+    REQUIRE finite plan.cost and abs(recomputedCost-plan.cost) <= objective tolerance
+    return valid or failure diagnostics
+    # CheckPath and CheckCarrierAssignment are non-recursive checking procedures.
+    # Neither invokes ValidatePlan, FinalizeCandidate or a solver.
 
 PROCEDURE ExportArcSolution(solution,network,caseId)
     REQUIRE solution.plan exists and passes ValidatePlan
@@ -57,27 +193,33 @@ PROCEDURE ExportArcSolution(solution,network,caseId)
         emit ordered endpoints,times,original arc IDs,vehicle type and arc costs
     emit complete package paths, carrier assignments and transfer location/time
     emit unserved choices separately from physical service
-    emit recomputed objective, status, case/config/catalog identifiers
+    emit full-plan cost, model objective, objective scope and omitted-history offset
+    emit status, case/config/catalog identifiers and validation report
 
-PROCEDURE ExportMasterSolution(pool,weights,input,config)
+PROCEDURE ExportMasterSolution(pool,weights,input,config,carrierValues)
     emit selected route IDs,physical ownership,weights,arcs and unweighted costs
-    IF weights are fractional
+    IF route or carrier values are fractional
         label output=LP mixture; return tables without an executable Plan
-    plan := ReconstructPlan(pool,weights,input,config)
+    plan := ReconstructPlan(pool,weights,input,config,carrierValues)
     return tables,plan and validation report
 
-PROCEDURE ComputeServiceMetrics(plan,orders)
-    denominator := eligible submitted orders in the declared epoch/case
-    completed := orders whose required physical delivery events have occurred
-    plannedServed := plan.acceptedOrders
-    transfer := served orders changing carrier at a legal matching transfer state
-    shared := served orders overlapping another load on a physical carrier
+PROCEDURE ComputeServiceMetrics(plan,orders,observationTime)
+    cohortIds := IDs of eligible submitted orders from the supplied epoch/case cohort
+    denominator := size(cohortIds)
+    completed := cohortIds intersect orders with physically completed delivery
+        events by observationTime,
+        using carrier handling completion rather than a bookkeeping sink connector
+    plannedServed := cohortIds intersect plan.acceptedOrders
+    transfer := cohortIds intersect served orders changing carrier through a handover
+    shared := cohortIds intersect served orders overlapping another physical load
     return separate planned/completed counts and ratios with their denominator
-    report vehicle cost,package cost,unserved penalty and weighted objective
+    if denominator=0: report the counts and ratios=not_applicable
+    report vehicle cost,package cost,current unserved penalty and full-plan objective
+    keep expired/final rejection records and earlier epoch objectives separate
 
 PROCEDURE FormatRoute(path)
     map service roles to readable labels; retain original IDs/times in data columns
-    return notation and path-validation status
+    return notation and the local path-validation report supplied by its caller
 
 PROCEDURE ExportSearchHistory(nodes,iterations)
     emit node/parent IDs,branch decisions,objective,status and stop reason
@@ -85,7 +227,9 @@ PROCEDURE ExportSearchHistory(nodes,iterations)
     return ordered history
 
 NOTES
-    A Plan requires carrier reconstruction and network/coupling validation.
-    Validation covers zero-time cycles, unserved choices, onboard work and cost
-    weights applied once. Experiment and example outputs retain their own case
-    identifiers and configurations.
+    Solver objectives retain their model scope. Full-plan cost includes immutable
+    physical history once; a previous optional rejection is not a sunk physical cost.
+    A selected package ending connector is not proof of completed unloading: use
+    the same carrier service-event semantics as the model and execution snapshot.
+    Validation failure returns no executable plan. If a future validation method
+    invokes a solver, its limit is min(callLimit,config.runtimeBudget.remaining()).

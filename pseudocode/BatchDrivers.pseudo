@@ -5,38 +5,53 @@ REFERENCES Program; Generating_TS_RS_results
 
 PROCEDURE RunBatch(manifest,configuration)
     FOR each declared case and variant
+        Handle validation/loading/run failures within this case: record the failed
+            step, available result and status, then continue with the next entry.
+        Never invent metrics or discard an already returned static/dynamic result.
         resolve required coordinate/window/flag/schedule files from the manifest
-        input := LoadCase(case.directory,case.selection,configuration)
-        effectiveConfig := configuration with the declared transfer/sharing and
-            operational variant; LoadCase applies these explicit overrides
+        effectiveConfig := independent copy of configuration with
+            caseDirectory=case.directory,selection=case.selection,
+            the declared transfer/sharing and operational variant,
+            dynamicEnabled=variant.periodicUpdates,epochs=the declared epoch schedule
+        validate all effective overrides and limits before reading case inputs
+        allocate a fresh static runtime budget for this case/variant
         allocate a unique case/variant output directory
-        record input fingerprints, paper-method version and effective configuration
-        result := RunSplitDecomposition(case.directory,effectiveConfig)
-        IF result.bestFeasiblePlan exists
-            validate and export plan, costs, service metrics and search history
-        ELSE
-            export status and unresolved work without reading unavailable values
-        IF variant requests periodic updates and result.bestFeasiblePlan exists
-            RunDynamicEpochs(result.bestFeasiblePlan,input.arrivals,
-                             configuration.epochs,input,configuration)
+        run := RunCase(effectiveConfig)
+        result := run.initialDecomposition if present, otherwise run
+        input := result.input if loading succeeded, otherwise none
+        record selected input identities and effectiveConfig without loading again
+        IF result.bestFeasiblePlan exists AND input exists
+            validate it using input and input.configuration
+            export only validated plan costs and service metrics
+        export result.status, search history and unresolved nodes in every case
+        IF run.dynamicResult exists
+            export activated plans and epoch statuses from that result
+            evaluate each plan against its corresponding epoch input/configuration
+        ELSE IF effectiveConfig.dynamicEnabled
+            record the explicit dynamicStatus or the failure that prevented startup
         preserve all solver/limit/stop statuses in the per-case record
     return per-case result table
 
 PROCEDURE RunTransferSharingVariants(case)
-    FOR each explicitly listed permission combination
-        clone input records; set the actual transfer/sharing eligibility flags
-        route to the selected static or periodic paper-method procedure
-        report effective inputs, validated outputs and metrics
+    manifest := case with its explicitly listed permission combinations
+    resultTable := RunBatch(manifest,case.configuration)
     compare results only under matching cost, time-grid and demand conventions
+    return resultTable
 
 PROCEDURE RunInitializationProbe(case)
-    input := LoadCase(case.directory,case.selection,case.configuration)
+    effectiveConfig := independent copy of case.configuration with
+        caseDirectory=case.directory,selection=case.selection and declared overrides
+    validate effectiveConfig; allocate a fresh initialization runtime budget
+    input := LoadCase(case.directory,effectiveConfig.selection,effectiveConfig)
     network := BuildNetwork(input,input.configuration)
     pool,initialSolutions := CreateSeedPool(network,input)
-    return route coefficients, physical/unserved labels and seed statuses
+    return available route coefficients, physical/unserved labels and seed statuses
+        with input.selectedFiles,effectiveConfig.selection and limit outcomes
 
 ASSUMPTIONS
     Each manifest entry identifies its inputs, limits and output location.
     Transfer/sharing variants change model eligibility as well as report labels.
+    A variant is loaded once under its effective selection and configuration;
+        its static and dynamic phases use that same selected dataset.
     The paper capacity equation counts package units. Exclusive service with
     full-capacity load is a separate scenario option.

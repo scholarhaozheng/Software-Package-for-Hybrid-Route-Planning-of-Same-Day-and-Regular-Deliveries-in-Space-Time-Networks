@@ -1,96 +1,259 @@
-PURPOSE Build the paper arc model and initial vehicle/package route pools.
-INPUT network, InputDataset, variant and optional inherited branch restrictions
-OUTPUT model with vehicle/package Y, service indicators, status and a feasible Plan
-REFERENCES public vrp_time_space.cs; Program calls to the two absent initializers
-PAPER Eqs. 5-17; network rule catalog; periodic rescheduling framework
+PURPOSE Build separate vehicle/package models with explicit carrier continuity.
+INPUT immutable network, InputDataset, encoding, variant and optional node restrictions
+OUTPUT fixed CarrierGraph, model/solver records and a validated FullPlan if available
+REFERENCES Paper Eqs. 5-17 and separate-route framework; vrp_time_space.cs.
+FORMULATION Carrier-flow constraints replace the whole-order service-product
+    coupling. They specify operational carriage, not the paper's literal Eq. 13.
+
+PROCEDURE BuildCarrierGraph(network,input,config)
+    REQUIRE a finite immutable epoch catalog of original vehicle/package arc IDs.
+    REQUIRE physical sites, full states/times, handling phases, capacities, transfer
+        permissions and boundary state; reject ambiguous mappings.
+    purpose := input.carrierGraphPurpose if supplied, otherwise
+        config.carrierGraphPurpose if supplied, otherwise model.
+    REQUIRE purpose in {model,full_validation} and any two supplied purpose values agree.
+    ownerIds := input.activeOrderIds if supplied, otherwise IDs(input.orders).
+    IF purpose=full_validation
+        expectedIds := ownerIds union input.completedOrderIds (empty if absent).
+        ownerIds := input.validationOrderIds if supplied, otherwise expectedIds.
+        REQUIRE ownerIds=expectedIds and network.modeledVehicleIds covers the full fleet.
+    Resolve only those owners through fullOrderRegistry; metadata alone never adds demand.
+    load[r,k] := CarrierLoad(r,k,config) for those owners and network.modeledVehicleIds.
+    signature := hash(catalog,ownerIds,purpose,cost convention,load,capacities,boundary).
+    Store ownerIds, modeledVehicleIds=network.modeledVehicleIds, load and purpose.
+    vehicleActions := original records of network.modeledVehicleIds, keyed by (k,arcId).
+    FOR each order r in ownerIds, visible at its recorded acceptance/decision epoch
+        create source S[r], sink T[r] and carrier states (r,packageVertex,phase,k).
+        create waiting-at-own-origin and delivered states where permitted.
+        create transfer states (r,terminalId,midpointTime,handlingPhase).
+        A terminal ID is mandatory; one ts_r must not connect different sites.
+        Each carrier edge e projects to exactly one original package arc a.
+        Store edgeId,orderId,tail,head,packageArcId,requiredVehicleActions,
+            capacityOccupancy,isUnserved and physical serviceEvents.
+
+        START
+            Ordinary starts enter r's own pickup waiting state, not another order's.
+            Residual onboard starts enter only the boundary carrier/state at release.
+            A committed terminal handover starts at its identified transfer state.
+            A start never creates an onboard assignment without pickup or boundary.
+
+        CARRIAGE
+            All A_phi families 3..10,14,15 require a physical carrier.
+            Travel/dwell/pass/carried-through realizations preserve k and bind to
+                one exact vehicle action m with compatible full endpoints/times.
+            requiredVehicleActions={m}; capacityOccupancy[m]=1.
+            Own pickup handling changes waiting -> onboard(k), requires k's
+                pickup action, and records its physical completion event.
+            Own unloading changes onboard(k) -> delivered and requires its action.
+            Own service occurs once, pickup before delivery. Passing another
+                service point never performs this order's service.
+            No A_phi dwell edge is realized as free terminal storage.
+
+        HANDOVER
+            Family I goes onboard(k) -> transfer(r,site,midpoint,phase),
+                requiring k's exact unloading/handover action(s).
+            Family II leaves that SAME site/midpoint/phase -> onboard(kPrime),
+                requiring kPrime's exact loading/handover action(s).
+            Each half respects its declared time, permission, mode and site.
+            Record occupancy only while aboard; required actions and occupied
+                actions are separate metadata.
+            No undeclared waiting or cross-site transfer edge exists.
+            Terminal storage, if configured, needs explicit timed package arcs;
+                it cannot reinterpret an A_phi carriage arc as free storage.
+            Only these handover edges can change carrier.
+
+        END
+            After-handling end connectors leave only the delivered state.
+            Under the paper's delivery-arrival ending convention, an ending
+                realization from onboard(k) requires k's own unloading action
+                beginning at that arrival, and occupies that action.
+            Its delivery event completes at the unloading action's head time.
+            This realization replaces, rather than also follows, the package's
+                own unloading realization. Never count that occupancy twice.
+            No ending realization uses another order's delivery point.
+
+        UNSERVED
+            Every permitted unserved connector a has one S[r] -> T[r] realization
+                projecting to a, without vehicle requirements or occupancy.
+            The associated package route includes pi[r] once.
+            Accepted/onboard mandatory service has no unserved realization.
+
+        Enforce a strict time/handling-phase topological order, including zero-time
+            connectors. No source inflow or sink outflow is allowed.
+        capacityOccupancy[e,m] is 0 or 1. For each m, verify by a longest-path
+            count on the DAG that any S-T path occupies m at most once.
+            Reject a graph that counts one package twice on the same resource.
+        Encode boundary restrictions as allowed states/edges and fixed edge values:
+            full_horizon retains committed carrier actions;
+            residual starts after committed release with onboard carriers locked.
+        balanceRhs[S]=1; balanceRhs[T]=-1; all internal balanceRhs=0.
+    projectionIndex[(r,a)] exists for EVERY package arc, including connectors and
+        unserved arcs; an empty realization sum forces that package arc unused.
+    activationIndex[(r,e,m)] exists for each required original vehicle action.
+    capacityIndex[m] uses that original physical action and its owner's capacity.
+    fixedRowDomain := ownership,coverage,carrier_balance,projection,activation,
+        capacity,boundary rows on these complete epoch catalogs.
+    Adding route columns never changes this domain or creates a new carrier edge.
+    RETURN CarrierGraph with indexes,source/sink/boundary metadata and signatures.
+
+PROCEDURE CarrierLoad(r,k,config)
+    REQUIRE config.capacityLoadPolicy is explicit and capacity[k]>=1.
+    policy := config.capacityLoadPolicy.
+    IF policy=paper_unit
+        require unit package size and sharing[r] is not false; return 1.
+    IF policy=source_RS_unit
+        require unit package size and RS[r] in {0,1}.
+        return (1-RS[r])*(capacity[k]-1)+1.
+    Otherwise return unsupported_load_policy; do not silently ignore permissions.
+    # RS=0 occupies the entire current carrier capacity, including heterogeneous fleets.
+
+PROCEDURE CarrierRows(model,graph,vehicleUse,packageUse,domain,node=none)
+    # Uses are variables or route-incidence expressions on original arc IDs.
+    create f[r,e]>=0 for every carrier edge; use binary type if domain=binary.
+    FOR every carrier state v of r
+        add SUM_out(v) f[r,e] - SUM_in(v) f[r,e] = balanceRhs[r,v].
+        key=(carrier_balance,r,v).
+    FOR every original package arc (r,a)
+        add SUM_(e projects to a) f[r,e] - packageUse[r,a] = 0.
+        key=(projection,r,a).
+    FOR each required vehicle action m of edge (r,e)
+        add f[r,e] - vehicleUse[m] <= 0; key=(activation,r,e,m).
+    FOR each action m=(k,originalArcId) with an occupancy row
+        add SUM_(r,e) graph.load[r,k]*capacityOccupancy[e,m]*f[r,e]
+            - capacity[k]*vehicleUse[m] <= 0; key=(capacity,m).
+    graph.load is computed once by CarrierLoad and included in graph identity.
+    Apply graph.boundary fixed/prohibited carrier edges with stable row identities.
+    RETURN carrierF=f,rowMap and unchanged graph/fixed-row signatures.
+    # Projection supplies carriage; flow preserves carrier until legal transfer.
+    # Integer route weights alone do not ensure integral multicommodity carriage.
+
+PROCEDURE ColumnCoefficients(route,graph)
+    REQUIRE the route catalog/boundary matches graph.
+    coefficients := sparse zero vector on graph.fixedRowDomain.
+    IF route.kind=vehicle
+        k := route.physicalVehicleId if present, otherwise route.ownerId.
+        coefficients[(ownership,k)] := 1.
+        FOR each original action m used by route
+            FOR each activation row (r,e,m): coefficients[row] := -1.
+            IF capacity row m exists: coefficients[(capacity,m)] := -capacity[k].
+    ELSE IF route.kind=package
+        r := route.orderId if present, otherwise route.ownerId.
+        coefficients[(coverage,r)] := 1.
+        FOR each original arc a on the complete path
+            coefficients[(projection,r,a)] := -1.
+    ELSE: return contract_failure.
+    Carrier-balance and boundary-row coefficients of route columns are zero.
+    RETURN coefficients with rowDomainSignature and route identity.
+
+PROCEDURE ReducedCost(route,rawRowDuals,graph,config)
+    Require a current optimal LP dual for every fixed row.
+    cost := route.cost if present, otherwise route.physicalCost.
+    originalCost := config.etaK*cost if vehicle, otherwise config.etaR*cost.
+    return originalCost - Dot(ColumnCoefficients(route,graph),rawRowDuals).
+    # All Pi values retain their actual solver row orientation.
+
+PROCEDURE BuildPricingCandidate(kind,owner,path,network,context)
+    Require a locally validated ordered path in the current modeled owner catalog.
+    physicalCost := sum original arc costs, without objective weights.
+    encoding := network.configuration.encoding if supplied, otherwise full_horizon.
+    objectiveScope := residual_owned_records if encoding=residual,
+        otherwise modeled_full_horizon_records.
+    candidate := PricingCandidate{kind,ownerId=owner,orderedArcIds=path.arcIds,
+        physicalCost,cost=physicalCost,locallyValidated=true,input=network.input,
+        network,carrierGraph=network.carrierGraph,encoding,objectiveScope,
+        catalogSignature=network.catalogSignature,branchSignature=context.branchSignature,
+        signatures=context.signatures,poolSignature=context.poolSignature,
+        rowSignature=context.rowSignature}.
+    IF kind=vehicle: attach physicalVehicleId=owner,vehiclePath={owner:path}.
+    ELSE: attach orderId=owner,packagePath={owner:path},isUnserved=path uses unserved arc.
+    candidate.coefficients := ColumnCoefficients(candidate,network.carrierGraph).
+    return candidate.
 
 PROCEDURE BuildArcModel(network,input,variant,node=none)
-    REQUIRE all model inputs use one identified catalog and cost convention
-    create binary Y[k,a] for every physical-vehicle arc
-    create binary Y[r,a] for every complete-package-layer arc
-    minimize etaK * sum(k,a) c[k,a]*Y[k,a]
-           + etaR * sum(r,a) c[r,a]*Y[r,a]
-    include pi[r] through the package unserved arc cost, once per order
-    FOR each physical vehicle k
-        add total super-source outflow - inflow = 1                 [6]
-        add total super-sink inflow - outflow = 1                   [7]
-        add internal incoming = outgoing at every other vertex     [8]
-        add sum(a) duration[k,a]*Y[k,a] <= dutyLimit[k]              [14]
-    FOR each order r
-        add total source outflow - inflow = 1                      [9]
-        add total sink inflow - outflow = 1                        [10]
-        add incoming = outgoing at every transfer state/time       [11]
-        add incoming = outgoing at all other internal states       [12]
-        if stored as r+/r-, match their transfer location/time exactly
-    FOR each vehicle k and order r
-        S[k,r] := sum of k's selected service-indicator arcs for r
-            using the transfer/service incidence definition in Eq. 13
-        REQUIRE S[k,r] has the declared 0/1 service-event interpretation
-        expose S as assignment metadata Z, not an independent free assignment
-    FOR each k and supported state transition s in A_phi
-        packageUse[r,s] := sum of compatible package arc variables for r
-        vehicleUse[k,s] := sum of compatible physical vehicle arc variables
-        add sum(r) packageUse[r,s]*S[k,r] <= Cp[k]*vehicleUse[k,s]    [13]
-        if a linear model is requested, create U[k,r,s] in [0,1]:
-            U <= packageUse; U <= S; U >= packageUse+S-1
-            use sum(r) U[k,r,s] <= Cp[k]*vehicleUse[k,s]
-    use only families 3..10,14,15 for the supported subset           [17]
-    require ordered connected paths; impose cycle elimination if needed
-    apply declared LT schedule restrictions, availability and service eligibility
-    IF variant == dynamic
-        apply input.dynamicState commitments through FreezeLegacyDecisions
-    IF node exists
-        impose all inherited vehicle/package decisions on the corresponding Y
-        use the same stable keys and required values as pool filtering/pricing
-    return model with network,input,configuration,variable maps and row metadata
+    configuration := input.configuration.
+    encoding := configuration.encoding if supplied, otherwise full_horizon.
+    objectiveScope := residual_owned_records if encoding=residual,
+        otherwise modeled_full_horizon_records.
+    graph := BuildCarrierGraph(network,input,input.configuration).
+    create binary Y[k,m],Y[r,a] only for network's modeled vehicle/package layers.
+    minimize etaK*SUM c[k,m]*Y[k,m] + etaR*SUM c[r,a]*Y[r,a].
+    Unserved cost is in its package arc; never add the penalty a second time.
+    FOR each modeled vehicle/package layer in network.modelOwnerIds
+        add total source net outflow=1, total sink net inflow=1 and internal balance;
+        retain the declared single-path time/phase order.
+    FOR each modeled k: add SUM duration[k,m]*Y[k,m] <= network.remainingOrFullDuty[k].
+    Apply window,zone/type,schedule eligibility and all inherited vehicle/package
+        branches on original arc records; an absent forced arc is infeasible.
+    Add CarrierRows(model,graph,Y_vehicle,Y_package,binary,node).
+    IF input.dynamicState exists
+        FreezeLegacyDecisions(input.dynamicState.previousPlan,model,
+                              input.dynamicState.implementationTime).
+    return model{network,input,configuration,encoding,graph,Y,carrierF,rowMap,
+        dynamicState=input.dynamicState,modelIdentity,objectiveScope,
+        catalogSignature=network.catalogSignature,objectiveConvention}.
+    No independent whole-order Z or service-indicator product supplies carriage.
 
-PROCEDURE SolveArcModel(model,limits=model.configuration.limits)
-    optimize under limits; record solver status, incumbent availability and bound
-    IF no incumbent: return ArcResult with plan=none and unavailable values
-    check integer tolerance; extract ordered vehicle and complete package paths
-    reconstruct carrier assignments with no carrier changes outside legal transfers
-    plan := Plan(paths,assignments,acceptedOrders,unservedOrders,cost,modelId,input)
-    IF ValidatePlan(plan,model.input,model.configuration) fails
-        return status=invalid_candidate,plan=none with diagnostic records
-    return ArcResult{incumbent:true,objective,solverBound,status,
-                     arcMaps:Y,assignments:Z,plan,scope:declared_arc_model}
+PROCEDURE SolveArcModel(model,limits=model.configuration.limits.initialization)
+    effectiveLimits := limits with timeLimit=min(limits.timeLimit,
+                                                model.configuration.runtimeBudget.remaining()).
+    IF effectiveLimits.timeLimit<=0: return budget_exhausted with plan=none.
+    optimize; retain solver status,modelObjective,solverBound and primal availability.
+    IF no incumbent: return ArcResult(status,plan=none,modelObjective=none,solverBound).
+    Require integral Y and f; extract ordered original vehicle/package paths.
+    raw := RawCandidate{encoding=model.encoding,vehiclePaths,packagePaths,
+        carrierValues=f,carrierGraph=model.graph,modelObjective,modelIdentity,
+        objectiveScope=model.objectiveScope,catalogSignature=model.catalogSignature,
+        input=model.input,status=integral_arc_candidate}.
+    plan := FinalizeCandidate(raw,model.input,model.configuration).
+    IF plan is none: return invalid_candidate with diagnostics and plan=none.
+    return ArcResult{incumbent=true,status,modelObjective,solverBound,arcMaps=Y,
+        objectiveScope=model.objectiveScope,carrierValues=f,carrierGraph=model.graph,
+        assignments=plan.carrierAssignment,encoding=model.encoding,plan,
+        modelPaths={vehiclePaths,packagePaths},input=model.input,network=model.network,
+        catalogSignature=model.catalogSignature,configuration=model.configuration,
+        scope=carrier_arc_model}.
+    A residual modelObjective excludes its prefix; plan.cost is full-plan cost.
+
+PROCEDURE ExtractCarrierAssignment(carrierValues,graph)
+    Require integral f, current graph signature and carrier-row residuals.
+    Extract one ordered source-to-sink carrier path per active order.
+    return CarrierAssignment{edgeValues=snapped f,carrierGraphSignature,
+        epochSignature,boundarySignature,serviceEvents from selected edge metadata}.
+    Do not replace these values with a new carrier-allocation solve.
+
+PROCEDURE CheckCarrierAssignment(assignment,vehiclePaths,packagePaths,input,config)
+    Recover the identified graph and recompute selected physical/package arc uses.
+    Recompute CarrierLoad for the declared policy and require agreement with graph.load.
+    Check binary f,balance,projection,required-action activation,capacity,boundary
+        rows and physical service-event times.
+    Missing/foreign keys or unsupported selected package arcs fail validation.
+    return valid or exact row/edge diagnostics; do not repair an assignment here.
 
 PROCEDURE CreateSeedPool(network,input,node=none)
-    pool := empty RoutePool; initialSolutions := empty records; alternateResults := []
-    FOR each physical vehicle k
-        enumerate every legal unused connector as a complete vehicle route
-        also retain any required committed continuation supplied by the prior plan
-        for each route satisfying node restrictions: MergeColumn(pool,route)
-    FOR each order r
-        if unserved is permitted and compatible with node/commitments
-            for every legal unserved connector/time copy
-                MergeColumn(pool,complete package route with cost pi[r])
+    graph := BuildCarrierGraph(network,input,input.configuration).
+    pool := empty RoutePool with carrierGraph=graph and its signatures.
+    pool.input := input; pool.network := network; pool.configuration := input.configuration.
+    pool.catalogSignature := network.catalogSignature.
+    pool.encoding := input.configuration.encoding if supplied, otherwise full_horizon.
+    pool.objectiveScope := residual_owned_records if pool.encoding=residual,
+        otherwise modeled_full_horizon_records.
+    network.carrierGraph := graph; network.input := input;
+        network.configuration := input.configuration.
+    initialSolutions := empty; alternateResults := [].
+    Add all permitted complete unused vehicle and unserved package routes with
+        full original connector incidence, respecting branches and boundary.
     initial := SolveArcModel(BuildArcModel(network,input,initial,node),
-                             input.configuration.limits.initialization)
-    IF initial.plan exists
-        merge ExtractSplitColumns(initial,initializationKind=initial)
-    FOR each order r missing a physical-service seed, within the seed budget
-        model := BuildArcModel(network,input,virtual_package,node)
-        prohibit r's unserved arc; allow other uncommitted orders to be unserved
-        alternate := SolveArcModel(model,input.configuration.limits.initialization)
-        if alternate.plan exists
-            merge ExtractSplitColumns(alternate,initializationKind=virtual_package)
-        append alternate status and extracted route IDs to alternateResults
-    CheckViews(pool)
-    initialSolutions := {initial,virtual_package:alternateResults,
-                         feasiblePlan:best validated complete plan or none}
-    return pool,initialSolutions
-
-ASSUMPTIONS
-    CreateSeedPool uses constrained arc solves and enumerated fallback routes.
-    This seed strategy is a design choice; the paper does not prescribe it.
-    "virtual_package" names the seed-generation call. Unserved routes provide
-    penalized coverage and do not represent physical service.
-    A feasible seed pool may serve no orders. Branches and commitments can remove
-    fallback choices; a failed seed solve returns its status.
-    Service-indicator indexing, source/sink aggregation and carrier reconstruction
-    use the declared catalog mapping.
-
-IMPLEMENTATION
-    Program.cs calls vrp_time_space_ini and vrp_time_space_vis_pas. Their initial
-    route-pool interfaces are specified here; the class files are not distributed.
+                             input.configuration.limits.initialization).
+    IF initial.plan exists: merge ExtractSplitColumns(initial,initializationKind=initial).
+    FOR each order r missing a served seed while seed/runtime budgets permit
+        model := BuildArcModel(network,input,virtual_package,node).
+        prohibit r's unserved choice; keep other uncommitted rejection choices.
+        alternate := SolveArcModel(model,input.configuration.limits.initialization).
+        IF alternate.plan exists
+            merge ExtractSplitColumns(alternate,initializationKind=virtual_package).
+        append alternate status and extracted route IDs.
+    CheckViews(pool); retain graph even when an owner has no seed column.
+    return pool,{initial,virtual_package:alternateResults,
+                 feasiblePlan:best validated complete plan or none}.
+    Each nested solve recomputes remaining runtime; failed seed solves retain status.
+    This seed strategy specifies absent initializer interfaces, not existing C# classes.

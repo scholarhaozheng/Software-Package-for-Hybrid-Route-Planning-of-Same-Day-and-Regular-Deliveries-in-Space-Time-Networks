@@ -1,58 +1,117 @@
-PURPOSE Preserve completed actions, ongoing execution and accepted service.
-INPUT previous feasible Plan, new model, implementation time
-OUTPUT fixed prefix, residual state and required-service constraints
+PURPOSE Preserve executed actions, ongoing commitments and accepted service.
+INPUT validated FullPlan, implementation boundary, execution state and new model
+OUTPUT immutable committed history, residual boundary states and model fixings
 REFERENCES DynConstrGenerater.Generating_Dy_Constr; periodic rescheduling framework
 
-PROCEDURE SnapshotCommittedState(previous,implementationTime)
-    REQUIRE previous is a validated Plan
-    completedPrefix := actions completed before or at implementationTime
-    inProgressArcs := selected actions with departure < implementationTime < arrival
-    include any issued noncancelable action from the execution/dispatch interface
-    FOR each physical vehicle k
-        if k has an ongoing/noncancelable action
-            residualSources[k] := that action's final state and release time
-        else
-            residualSources[k] := its reached state at implementationTime
-        derive onboard order IDs from completed/committed pickup, transfer and drop
-    acceptedUnfinishedOrders := previous.acceptedOrders minus completed deliveries
-    retain their current carrier, location, service state and promised requirements
-    return DynamicState{previousPlan:previous,implementationTime,completedPrefix,
-                        inProgressArcs,residualSources,onboardOrders,
-                        acceptedUnfinishedOrders}
+PROCEDURE SnapshotCommittedState(previous,implementationTime,execution=none)
+    REQUIRE previous is a validated FullPlan
+    observed := execution events if supplied, otherwise the declared plan-replay state
+    executionVersion := dispatch/plan revision or the immutable plan-replay signature;
+        expected progress along unchanged actions does not change this revision
+    completedPrefix := executed physical owner prefixes completed by implementationTime,
+        retaining needed original source connectors but not provisional unused/end choices
+    inProgressArcs := selected nonzero-duration actions with
+        departure < implementationTime < arrival
+    completedOrdersAtImplementation := delivery service events completed by that
+        boundary, using previous.carrierAssignment.serviceEvents and execution data
+    mark completion before a future implementationTime as projected until observed
+    FOR each vehicle and served package owner
+        committedPrefix[owner] := its completed actions plus every action that
+            starts before implementationTime and is still in progress
+        freeze physical execution, not unused/unserved choices or provisional
+            virtual ending connectors; retain needed original start connectors
+        include issued noncancelable actions and all preceding actions of that owner
+        close these prefixes under linked handling, carriage and transfer actions
+            so a fixed joint event is not split into a fixed and a changeable half
+    repeat prefix closure until no linked commitment requires another fixed action
+    REQUIRE committed prefixes agree with observed execution and the prior plan
+    closedVehicleIds := empty
+    FOR each owner
+        replay its committed prefix through the end of its last fixed action
+        if a vehicle has never been dispatched, derive its real origin/availability
+            state; an earlier unused connector does not close that physical vehicle
+        remove a provisional virtual end before extending a physical return only
+            when the catalog explicitly permits a legal continuation from that state
+        if it is still available and idle before implementationTime, include its
+            legal on-duty wait to that time, or declared off-duty availability;
+            count time/cost under that declared policy, not as a fabricated wait arc
+        a new departure always requires a legal catalog arc
+        if it is closed at its final sink with no declared legal continuation,
+            preserve that full path and mark a closed owner with an empty suffix
+            add its ID to closedVehicleIds if it is a physical vehicle
+        residualSources[owner] := reached full state and time after that prefix
+        boundaryServiceState[owner] := picked/delivered IDs and transfer progress
+        derive onboard order IDs and their exact current physical carriers
+    completedOrdersAtBoundary := delivery service events completed in this closure
+        under the same carrier handling semantics; virtual sink entry is not enough
+    acceptedUnfinishedOrders := previous.acceptedOrders minus completedOrdersAtBoundary
+    historyOrders := all order records referenced by the committed closure
+    historyCatalog := immutable original records referenced by that closure
+    completedPackagePaths := prior complete paths of completedOrdersAtBoundary
+    committedDuty[k] := sum of k's committed physical durations
+    remainingDuty[k] := original duty allowance[k] minus committedDuty[k]
+    committedPhysicalCost := weighted cost of committed vehicle/package records
+        under the unchanged cost convention, counting each owned record once
+    exclude provisional unserved-choice penalties from this physical offset
+    committedHistory := immutable bundle of committedPrefix, completedPackagePaths,
+        historyOrders,historyCatalog and their carrier/service-event records
+    signature := hash previous identity, implementation time and the full boundary
+    return DynamicState{previousPlan:previous,implementationTime,committedHistory,
+        completedPrefix,committedPrefix,inProgressArcs,executionVersion,
+        residualSources,boundaryServiceState,onboardOrders,currentCarriers,
+        acceptedUnfinishedOrders,completedOrdersAtImplementation,
+        completedOrdersAtBoundary,completedPackagePaths,historyOrders,historyCatalog,
+        committedDuty,remainingDuty,committedPhysicalCost,closedVehicleIds,signature}
+    # Boundary state may be later than implementationTime for an ongoing action.
+    # A delivery fixed to complete later is not reported as already executed now.
 
 PROCEDURE FreezeLegacyDecisions(previous,newModel,ImT)
-    state := SnapshotCommittedState(previous,ImT)
-    IF newModel uses full-horizon variables
-        FOR every prior arc whose execution is completed/committed
-            if its completed package owner is absent from the new demand model
-                retain it in immutable committed history; continue
-            match by catalog-independent stable owner/record/state/time identity
-            REQUIRE exactly one matching variable
-            fix its new Y to the prior selected value
-        fix each selected in-progress/noncancelable action to 1 through its arrival
-        disallow alternative departures that conflict with a fixed action
-        forbid newly introduced arcs departing before the relevant released state
-    ELSE IF newModel uses a residual suffix
-        replace each vehicle source by state.residualSources[k]
-        initialize package sources and onboard loads from the same state
-        retain the fixed prefix outside the residual optimization objective
-        reduce each remaining duty allowance by committed duration
-    FOR each accepted unfinished order r
-        prohibit its unserved route
-        require all still-unperformed service and promised delivery-window events
-        preserve its current carrier until a legal future transfer
-    fix completed delivery/transfer events so they cannot be repeated or undone
-    attach state to newModel; mark commitmentsApplied to avoid duplicate insertion
+    state := newModel.input.dynamicState
+    IF state is absent: state := SnapshotCommittedState(previous,ImT)
+    REQUIRE state.previousPlan identity and implementationTime match this request
+    IF newModel.commitmentsApplied
+        REQUIRE its attached state signature equals state.signature; return newModel
+    IF newModel.encoding == full_horizon
+        FOR every modeled owner and selected record in state.committedPrefix[owner]
+            match by stable owner/record/state/time identity, not transient indices
+            REQUIRE exactly one matching model variable; fix its Y to 1
+        retain completed package owners absent from new demand in immutable history
+        fix incompatible alternatives during each owner's committed interval to 0
+        prohibit new physical departures before its released boundary state/time
+        include each prefix record already modeled in the full objective only once
+    ELSE IF newModel.encoding == residual
+        use state.residualSources for modeled vehicle and accepted unfinished package
+            sources; use network's eligible own-origin sources for optional new work
+        initialize service progress, onboard loads and carrier-flow sources there
+        use state.remainingDuty instead of the original full-duty allowance
+        prohibit completed pickup/delivery/transfer events from being repeated
+        keep the fixed prefix outside residual variables and the residual objective
+        attach state.committedPhysicalCost as a reporting offset, not a second term
+    ELSE: fail with reason=missing_or_unknown_encoding
+    FOR each r in state.acceptedUnfinishedOrders
+        prohibit its unserved choice; require every still-unperformed promised event
+        preserve current carrier until a legal future handover in the carrier model
+    FOR each r in state.completedOrdersAtBoundary
+        omit r from residual demand; retain its full path and service history
+    attach state and its signature; mark commitmentsApplied=true
     return newModel
 
-PROCEDURE CheckCommitments(candidate,state)
-    REQUIRE identical completed/ongoing/noncancelable actions
-    REQUIRE suffix departure state/time equals the fixed prefix's release state/time
-    REQUIRE onboard membership and transfer carrier balance match at the boundary
-    REQUIRE every previously accepted unfinished order remains served
+PROCEDURE CheckCommitments(fullPlan,state)
+    REQUIRE fullPlan.encoding == full_horizon
+    FOR each owner represented in state.committedPrefix
+        REQUIRE its committed prefix equals state.committedPrefix[owner] recordwise
+        REQUIRE its continuation starts from the same boundary state and cannot
+            depart before its release; any time gap uses legal wait/off-duty rules
+        REQUIRE no physical event is duplicated at the splice
+    REQUIRE carrier state, onboard membership and transfer progress match the boundary
+    REQUIRE every prior accepted unfinished order remains physically served
+    REQUIRE completedPackagePaths are preserved without repeating their service
     return valid or a commitment diagnostic
 
 NOTES
-    Full-horizon and residual encodings are alternatives. Use one consistently,
-    preserve ongoing actions and onboard loads, and count committed cost/time once.
-    FreezeLegacyDecisions retains its function name for call-site compatibility.
+    Use a single shared snapshot for generation, screening, model fixings and
+    assembly. Recomputing a different snapshot inside those calls is a contract error.
+    Full-horizon and residual encodings are alternatives. A full plan always retains
+    the historical origins and complete executed/committed package paths.
+    Provisional unserved choices can be reconsidered; they are not executed actions.
+    FreezeLegacyDecisions retains its name for compatibility with the source mapping.

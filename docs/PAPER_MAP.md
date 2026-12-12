@@ -8,6 +8,8 @@ The tables map the paper's equations 1--40 and periodic rescheduling framework t
 
 Unqualified C# filenames refer to repository-root files. The [source map](SOURCE_MAP.md) describes the modules; the [coverage map](COVERAGE.md) distinguishes implemented behavior from the specification.
 
+These are correspondence links, not assertions that every linked procedure reproduces an equation unchanged. For equations 13, 21 and 25--28, the specification supplies explicit carrier-flow constraints; its coupling-variable domain replaces equation 31's product-variable domain. Pricing for equations 32 and 37 is rederived from those rows. [MODEL.md](MODEL.md#carrier-flow-coupling-in-the-specification) gives the complete formulation and explains the distinction. The historical C# implementation remains separately identified.
+
 | Equation | Paper role | Implementation reference | Specification |
 | --- | --- | --- | --- |
 | 1 | Multilayer graph | `RoadNetwork.GetArc`; [network](../pseudocode/RoadNetwork.pseudo) | [RoadNetwork](../pseudocode/RoadNetwork.pseudo) |

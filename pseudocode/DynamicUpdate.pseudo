@@ -1,70 +1,142 @@
-PURPOSE Replan periodically from the selected feasible plan and current execution.
-INPUT initial Plan, arrivals, decision/implementation schedule, dataset and config
-OUTPUT activated feasible plans, pending/unserved orders and epoch status
-REFERENCES Program dynamic loop; OrderManager; DynConstrGenerater
-INTERFACES ReconstructPlan; SnapshotCommittedState; BuildArcModel; SolveArcModel
+PURPOSE Replan periodically while preserving execution and accepted service.
+INPUT validated FullPlan, arrivals, epoch schedule, dataset and effective config
+OUTPUT activated FullPlans, pending/unserved orders and epoch records
+REFERENCES Program dynamic loop; Input; OrderManager; DynConstrGenerater; Results
+INTERFACES SnapshotCommittedState; FinalizeCandidate; ValidatePlan; CheckCommitments
 
 PROCEDURE RunDynamicEpochs(initialPlan,arrivals,schedule,input,config)
+    config := ResolveEffectiveConfiguration(input,config)
     previous := initialPlan
     IF previous is none: return status=no_plan without starting execution
-    REQUIRE ValidatePlan(previous,input,config)
+    REQUIRE ValidatePlan(previous,previous.input,config) passes
+    execution := config.executionInterface if supplied; otherwise create a declared
+        deterministic plan-replay adapter with activePlan=previous,
+        currentTime=config.initialDecisionTime and dispatchRevision=previous.modelIdentity
+    REQUIRE execution supports advancing its clock, observing/projecting committed
+        actions and activating a validated plan; replay derives events from the
+        active plan's physical actions and carrier service-completion metadata
+    IF schedule is nonempty: REQUIRE first decisionTime >= execution.currentTime
+    REQUIRE chronological epochs with decisionTime <= implementationTime
+    REQUIRE each next decisionTime >= the preceding implementationTime
+    REQUIRE schedule maps implementation times to explicit solve-completion deadlines
     seenIds := IDs(input.orders); knownOrders := input.orders
     pending := previous.unservedOrders; epochRecords := empty
-    FOR (decisionTime,implementationTime) IN schedule
-        REQUIRE implementationTime >= decisionTime and epochs are chronological
+    FOR epoch=(decisionTime,implementationTime,implementationDeadline) IN schedule
+      TRY epoch construction, solve, finalization and activation as one transaction
+        advance the execution/replay interface to decisionTime
         newRecords,seenIds := ReadArrivals(arrivals,decisionTime,seenIds)
         knownOrders := merge knownOrders and newRecords by stable order ID
-        state := SnapshotCommittedState(previous,implementationTime)
+        state := SnapshotCommittedState(previous,implementationTime,execution)
         state.decisionTime := decisionTime
         mandatory,optional,completed,expired :=
-            OrdersForEpoch(knownOrders,previous,decisionTime)
-        IF optional and mandatory contain no work requiring replanning
-            record unchanged plan and expired requests; continue
+            OrdersForEpoch(knownOrders,previous,decisionTime,state)
+        REQUIRE mandatory contains every state.acceptedUnfinishedOrders member
+        REQUIRE completed == state.completedOrdersAtBoundary
+        REQUIRE mandatory and optional exclude completed and have disjoint IDs
+        epochConfig := copy config with encoding=config.dynamicEncoding
+        epochConfig.runtimeBudget := one new shared budget for this epoch,
+            bounded by config.epochLimits.total and time until implementationDeadline
+        # All solver/support/validation calls consume this same epoch budget.
+        # Do not reuse the exhausted static solve budget or restart it per call.
         epochInput := copy input with orders=mandatory union optional,
-                      dynamicState=state, committedHistory=completed
-        network := BuildNetwork(epochInput,config)
+            configuration=epochConfig,dynamicState=state,decisionTime=decisionTime
+        epochInput.fullInput := input containing all physical vehicles,
+            active orders plus state.historyOrders, immutable historical records,
+            the same cost convention and a full_horizon validation configuration
+        epochInput.fullInput.configuration.runtimeBudget := epochConfig.runtimeBudget
+        epochInput.fullInput.activeOrderIds := IDs(mandatory union optional)
+        epochInput.fullInput.completedOrderIds := completed
+        epochInput.fullInput.currentPenaltyOrderIds := IDs(optional)
+        epochInput.fullInput.dynamicState := state
+        # Prior provisional unserved choices are replaced, not charged again.
+        # Expired/finally rejected dispositions remain a separate decision ledger.
+        IF mandatory and optional are empty
+            keep previous active; record unchanged plan, completed and expired IDs
+            pending := empty; continue
+        IF epochConfig.runtimeBudget is exhausted
+            record epoch_budget_unavailable; keep previous active
+            pending := optional minus previous.acceptedOrders minus expired; continue
+        network := BuildNetwork(epochInput,epochConfig)
+        epochInput.fullInput.catalog := immutable union of state.historyCatalog
+            and network.catalogs, preserving original record identities and costs
+        epochInput.fullInput.fullInput := none
         candidateModel := BuildArcModel(network,epochInput,dynamic)
-        ScreenNewOrders(optional,previous,implementationTime,candidateModel)
+        candidateModel := ScreenNewOrders(optional,previous,implementationTime,
+                                          candidateModel)
         IF not candidateModel.commitmentsApplied
-            FreezeLegacyDecisions(previous,candidateModel,implementationTime)
-        result := SolveArcModel(candidateModel,config.epochLimits)
+            candidateModel := FreezeLegacyDecisions(previous,candidateModel,
+                                                    implementationTime)
+        REQUIRE candidateModel.dynamicState.signature == state.signature
+        callLimits := copy config.epochLimits.arcSolve with timeLimit capped by
+            epochConfig.runtimeBudget.remaining(); retain all other solver limits
+        IF callLimits.timeLimit <= 0: result := no_candidate(reason=epoch_limit)
+        ELSE: result := SolveArcModel(candidateModel,callLimits)
         candidate := result.plan
-        IF candidate exists
-            candidate := join unchanged committed history to candidate
-                only if candidate is a residual suffix
-            accepted := ValidatePlan(candidate,epochInput,config)
-                        AND CheckCommitments(candidate,state)
-                        AND candidate available by the implementation deadline
-        ELSE
-            accepted := false
-        record epoch, visible IDs, status, candidate availability, cost and scope
+        # SolveArcModel has already called FinalizeCandidate. result.plan is either
+        # a validated FullPlan with its full input, or none; never a bare suffix.
+        accepted := candidate exists
+            AND config.acceptancePolicy permits result.status and result.scope
+            AND candidate.encoding == full_horizon
+            AND ValidatePlan(candidate,candidate.input,epochConfig) passes
+            AND CheckCommitments(candidate,state) passes
+            AND finalization finished by implementationDeadline
+        record solver objective with its full/residual scope, plan.omittedHistoryCost
+            when available, full-plan cost, status and epoch configuration
+        record state.committedPhysicalCost separately; it is not automatically
+            added to a full-horizon objective that already includes those records
         IF accepted
             keep previous active until implementationTime
-            schedule candidate for activation at implementationTime
-            previous := candidate
+            compare actual committed execution with the frozen snapshot at activation
+            IF the dispatch/plan revision or committed boundary differs from the
+               prediction, beyond the expected passage of execution time
+                reject this candidate as stale_execution; keep previous active
+                pending := optional minus previous.acceptedOrders minus expired
+                continue
+            execution.activate(candidate,implementationTime); previous := candidate
             pending := optional minus candidate.acceptedOrders minus expired
         ELSE
-            keep previous as the active feasible plan
+            keep previous active; record rejection or solve/validation failure
             pending := optional minus previous.acceptedOrders minus expired
-            record failure reason and pending IDs; continue to the next epoch
-    return previous, pending, epochRecords
+      ON epoch contract_failure, build failure or assembly/validation failure
+        record the failed stage and diagnostic; do not activate a candidate
+        retain the still-valid previous active plan and visible eligible pending IDs
+        continue to the next epoch without rolling back seen arrival IDs
+      ON execution divergence that invalidates the previous active plan itself
+        stop automatic activation and return execution_reconciliation_required
+        do not label an invalidated timetable as a feasible fallback
+    return previous,pending,epochRecords
 
-PROCEDURE ReplanSuffix(dynamicState,newArrivals,planner)
-    committed := SnapshotCommittedState(dynamicState.previousPlan,
-                                        dynamicState.implementationTime)
-    visible := arrivals submitted by dynamicState.decisionTime
-    construct residual vehicle/package sources, loads and remaining duty limits
-    require all accepted unfinished service and allow visible optional requests
-    suffix := planner(residual problem)
-    IF suffix exists
-        candidate := committed prefix joined to suffix
-        IF ValidatePlan(candidate) AND CheckCommitments(candidate,committed)
-            return candidate
+PROCEDURE ReplanSuffix(dynamicState,newArrivals,planner,input,config)
+    REQUIRE dynamicState is the shared snapshot for this epoch
+    REQUIRE input has the prepared active demand, fullInput and historical/current
+        catalogs for this same snapshot, as constructed by RunDynamicEpochs
+    visible := newArrivals with submittedAt <= dynamicState.decisionTime
+    residualInput := input with dynamicState and only active unfinished/optional work
+    residualConfig := ResolveEffectiveConfiguration(residualInput,config)
+    REQUIRE residualConfig.encoding == residual and its shared epoch budget is valid
+    construct residual vehicle/package sources, carrier states and remaining duty
+        from dynamicState; exclude completedOrdersAtBoundary from new demand
+    require all accepted unfinished service and permit the visible optional requests
+    callLimits := copy residualConfig.epochLimits.arcSolve with timeLimit capped by
+        residualConfig.runtimeBudget.remaining(); retain all other solver limits
+    IF callLimits.timeLimit <= 0: return previous plan with status=epoch_limit
+    TRY raw := planner(residualInput,residualConfig,callLimits)
+        candidate := FinalizeCandidate(raw,residualInput,residualConfig)
+    ON contract/build/validation failure: candidate := none; preserve diagnostics
+    IF candidate exists AND acceptance policy permits raw.status
+       AND finalization finished by the epoch implementation deadline
+        return candidate
     return dynamicState.previousPlan and pending visible arrivals
 
 NOTES
-    bestFeasiblePlan contains validated integral routes. Seen arrivals and accepted
-    orders are separate sets, so failed solves leave eligible requests pending.
-    config.acceptancePolicy governs feasible limited solves. Missing, invalid or
-    late candidates leave previous active. Commitments also apply in epochs with
-    no new arrivals.
+    Plan is the FullPlan compatibility name; ResidualCandidate is not executable
+    until assembly and full validation succeed. Never validate a suffix against
+    historical origins or require a second pickup for an already onboard package.
+    Completed service remains in immutable full-plan history and in validation.
+    Metrics distinguish completion at the implementation time from future delivery
+    already fixed by a noncancelable action. Failed solves preserve eligible pending
+    requests; arrival visibility does not itself constitute order acceptance.
+    Different epoch objectives are not added as if they were cumulative operating
+    cost. Compare candidates only within the same epoch and objective convention.
+    epochLimits.arcSolve is a solver-limits record containing timeLimit, consistent
+    with the static solver interfaces; an explicitly unlimited time cap is infinity.
