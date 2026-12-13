@@ -118,12 +118,13 @@ See [repository status](VERSION_STATUS.md) for the current contents.
 
 ## Citation
 
-Hao Zheng, Han Zheng and George Giannopoulos. *Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics*. **Transportation Research Record**, accepted. DOI: 10.1177/03611981261468762.
+Hao Zheng, Han Zheng and George Giannopoulos. *Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics*. **Transportation Research Record**, accepted.
 
 ```bibtex
 @article{zheng_integrated_routing,
   author = {Zheng, Hao and Zheng, Han and Giannopoulos, George},
   title = {Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics},
-  doi = {10.1177/03611981261468762}
+  journal = {Transportation Research Record},
+  note = {Accepted}
 }
 ```

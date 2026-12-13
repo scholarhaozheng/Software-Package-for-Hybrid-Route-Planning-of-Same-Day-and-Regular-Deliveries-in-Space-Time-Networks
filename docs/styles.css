@@ -264,7 +264,6 @@ pre:focus-visible,.dialog-image-wrap:focus-visible,.table-scroll:focus-visible {
 .citation-section h2 { font-size: 2rem; line-height: 1.3; letter-spacing: -.025em; margin-bottom: 23px; }
 .citation-authors { margin-bottom: 15px; }
 .citation-section p:not(.eyebrow) { color: #bbd0d6; }
-.citation-section .doi { font-family: var(--mono); font-size: .875rem; margin-top: 10px; overflow-wrap: anywhere; }
 .citation-section .button { margin-top: 28px; }
 .citation-code { border: 1px solid #53717c; border-radius: 5px; overflow: hidden; background: #0e2530; }
 .citation-code .code-heading { color: #b7ced5; border-color: #53717c; }

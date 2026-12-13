@@ -1,6 +1,6 @@
 # Figures
 
-Figures from Zheng, Zheng and Giannopoulos, *Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics*, [doi:10.1177/03611981261468762](https://doi.org/10.1177/03611981261468762).
+Figures from Zheng, Zheng and Giannopoulos, *Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics*.
 
 | Figure | Caption | Formats |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 # Paper, source and algorithm map
 
-**Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics**, by Hao Zheng, Han Zheng and George Giannopoulos. [DOI: 10.1177/03611981261468762](https://doi.org/10.1177/03611981261468762).
+**Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics**, by Hao Zheng, Han Zheng and George Giannopoulos.
 
 The tables map the paper's equations 1--40 and periodic rescheduling framework to the C# modules and algorithm specifications.
 

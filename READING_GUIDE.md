@@ -12,4 +12,4 @@ The [system diagram](README.md#the-ltadr-system), [decomposition method](README.
 | Run a small case | [Two examples](examples/README.md), [build instructions](docs/BUILD.md) |
 | Compare code and pseudocode | [Implementation map](docs/COVERAGE.md), [source map](docs/SOURCE_MAP.md), [technical notes](docs/TECHNICAL_NOTES.md) |
 
-The [example test results](validation/RESULTS.md) document the synthetic cases. The [article](https://doi.org/10.1177/03611981261468762) provides the experimental settings and full numerical results.
+The [example test results](validation/RESULTS.md) document the synthetic cases. The paper describes the experimental settings and reports the full numerical results.
