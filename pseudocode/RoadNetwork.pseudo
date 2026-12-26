@@ -1,0 +1,337 @@
+PURPOSE Build time-expanded vehicle and package layers using the SAGE proof Table 3 families.
+INPUT Validated Case, visible package IDs, optional time check and reachability flag.
+OUTPUT Graph with unweighted action costs, physical resources, boarding marks and handover keys.
+SOURCE src/Network.cs Network.Build
+SOURCE src/Network.cs Builder.Builder
+SOURCE src/Network.cs Builder.AddActions
+SOURCE src/Network.cs Builder.AddStop
+SOURCE src/Network.cs Builder.Occupied
+SOURCE src/Network.cs Builder.Dwell
+SOURCE src/Network.cs Builder.Travel
+SOURCE src/Network.cs Builder.Service
+SOURCE src/Network.cs Builder.BoxHandling
+SOURCE src/Network.cs Builder.ChooseMembers
+SOURCE src/Network.cs Builder.Transfer
+SOURCE src/Network.cs Builder.Exchange
+SOURCE src/Domain.cs Layer.Trim
+SOURCE src/DirectModel.cs DirectModel.IsCarried
+EQUATIONS (1)-(4), (17)
+
+# Proof ID     Vehicle action                 Package action
+# 1, 2         start, return                  own pickup start, delivery completion
+# 3            idle                           unserved at the unit penalty
+# 4            travel                         travel
+# 5, 6         load, unload                   own loading, own unloading
+# 7            wait                           remain aboard
+# 8, 9         pass pickup I, II              pass pickup I, II
+# 10, 11       pass delivery I, II            pass delivery I, II
+# 12, 13       transfer I, II                 transfer I, II
+# 14, 15       use 5, 6 on the vehicle        remain aboard through another unit's handling
+
+PROCEDURE Network.Build(data, visible, checkTime=null, trim=true)
+    REQUIRE data exists, Handling > 0 and Transfer is positive and even
+    orders := look up the distinct visible IDs in data.Orders in ordinal ID order
+    chains := map each visible ID o.Id to data.Legs(o.Id)
+    split := group visible boxes with nonnull ParentId by ParentId, retaining ordinal box IDs
+    graph := new Graph(data, checkTime)
+    FOR each order o in orders
+        chain := chains[o.Id]
+        REQUIRE chain nonempty, chain[0].From = o.From and chain.last.To = o.To
+        FOR i from 0 through size(chain) - 1
+            REQUIRE chain[i].Index = i and chain[i].Key = o.Id + "/" + i
+            IF i > 0
+                REQUIRE chain[i-1].To = chain[i].From and chain[i].From in data.Stops
+
+    handoverHolds := empty set of physical resource keys
+    FOR each vehicle v in data.Fleet in ordinal ID order
+        layer := graph.Add(v.Id)
+        new Builder(data, layer, chains, v, null, handoverHolds).AddActions(split)
+        layer.Add("S", "T", v.StartMin, v.StartMin, 3, 0)
+        IF trim THEN layer.Trim()
+        IF data.Transfer > 2
+            FOR each edge e at zero-based index i in layer.Edges
+                IF i mod 256 = 0 THEN call checkTime if supplied
+                IF e.Family in {12, 13} AND e.Resource exists
+                    add e.Resource to handoverHolds
+    FOR each order o in orders
+        layer := graph.Add(o.Id)
+        FOR each leg in chains[o.Id]
+            new Builder(data, layer, chains, null, leg, handoverHolds).AddActions(split)
+        t := min(o.DropMax, max(o.Release, o.PickMin))
+        layer.Add("S", "T", t, t, 3, o.Penalty)
+        IF trim THEN layer.Trim()
+    return graph
+
+    # A single family 3 connector represents each owner's idle or unserved choice.
+    # Its time is a representative even when release falls after the last possible pickup.
+    # History may later disallow refusal. Trim retains only S-to-T actions in each layer
+    # after all of its legs have been built. See Layer.Trim in DataStructures.pseudo.
+
+PROCEDURE Builder.Builder(data, layer, chains, vehicle, leg, handoverHolds)
+    retain these arguments for this vehicle or this one package leg
+    origins, destinations := empty lists of (site, state)
+    serviceDepartures, serviceArrivals := distinct empty sets
+    windows := empty map from (terminal, start) to vehicle handover options
+    IF vehicle exists
+        parcel := null
+        mode, home, prefix := vehicle.Mode, vehicle.Home, "v/"
+        first, last := max(0, vehicle.StartMin), min(data.Horizon, vehicle.EndMax)
+    ELSE
+        parcel := data.Orders[leg.Order]
+        mode, home, prefix := leg.Mode, leg.Home, leg.Key + "/"
+        first := max(0, parcel.Release, parcel.PickMin)
+        last := min(data.Horizon, parcel.DropMax)
+
+    Node(state, t) := prefix + state + "@" + t
+    StopState(site) := "stop/" + site
+    Action(name, t, end) := mode + "/" + name + "/" + t + "/" + end
+    Eligible(candidate) := candidate.Mode = mode AND candidate.Home = home
+    Open(site, t) := site absent from data.Stops OR data.Stops[site].Open <= t <= data.Stops[site].Close
+    Accessible(site) for LT := site = data.Depot OR site in data.Stops
+    Accessible(site) for ADR := site = home OR
+        (site != data.Depot AND site absent from data.Stops AND data.Sites[site].Zone = home)
+
+PROCEDURE Builder.AddActions(split)
+    AddStop(home)
+    IF mode = LT
+        FOR each stop in increasing (Rank, ordinal Id) order
+            AddStop(stop.Id)
+        IF vehicle exists OR leg.To = data.Depot
+            state := "return/" + home
+            append (home, state) to both origins and destinations
+            Dwell(home, state)
+    IF vehicle exists
+        finish := "return/" + home if LT else StopState(home)
+        FOR t from first through last with Open(home, t)
+            IF t <= vehicle.StartMax THEN layer.Add("S", Node(StopState(home), t), t, t, 1, 0)
+            IF t >= vehicle.EndMin THEN layer.Add(Node(finish, t), "T", t, t, 2, 0)
+
+    FOR each chain in chains
+        o := data.Orders[chain[0].Order]
+        boxes := split[o.ParentId] if o.ParentId exists, otherwise null
+        IF boxes is null OR boxes[0] = o.Id
+            IF Eligible(chain[0]) THEN Service(chain[0], true, boxes)
+            IF Eligible(chain.last) THEN Service(chain.last, false, boxes)
+        # Boxes share service points by original order. Each box has its own handover key.
+        FOR i from 1 through size(chain) - 1
+            Transfer(chain[i-1], chain[i])
+    FOR each ((site, t), options) in windows
+        Exchange(site, t, options)
+    Travel()
+
+PROCEDURE Builder.AddStop(site)
+    state := StopState(site)
+    append (site, state) to both origins and destinations
+    Dwell(site, state)
+
+PROCEDURE Builder.Occupied(from, to, t, end, family, cost, action)
+    resource := Action(action, t, end)
+    key := leg.Key for a package, null for a vehicle
+    return layer.Add(Node(from, t), Node(to, end), t, end, family, cost, resource, key)
+    # DirectModel.IsCarried includes package families 4 through 11, 14 and 15 in (17).
+    # Resource omits owner and leg so compatible layers can refer to the same physical action.
+
+PROCEDURE Builder.Dwell(site, state)
+    half := data.Transfer / 2
+    through := parcel exists AND half > 1 AND site in data.Stops AND state = StopState(site)
+    rate := vehicle.Wait if vehicle exists else parcel.Travel
+    FOR t from first through last - 1 with Open(site, t)
+        IF Open(site, t + 1)
+            Occupied(state, state, t, t + 1, 7, rate, "hold/" + state)
+        IF through AND t + half <= last AND Open(site, t + half)
+            AND Action("hold/" + state, t, t + half) in handoverHolds
+            Occupied(state, state, t, t + half, 7, half * rate, "hold/" + state)
+    # Vehicle standby always lasts one tick. A longer package hold must match
+    # a transfer half on the selected carrier by mode, station and exact interval.
+
+PROCEDURE Builder.Travel()
+    rate := vehicle.Travel if vehicle exists else parcel.Travel
+    FOR each (a, u) in origins and (b, v) in destinations
+        IF u = v THEN continue
+        IF a = b AND b absent from data.Stops THEN continue
+        IF mode = LT
+            IF u = "return/" + home THEN continue
+            IF b = home AND (a = home OR v != "return/" + home) THEN continue
+        d := data.Travel(mode, a, b)
+        IF d < 0 OR d > last - first THEN continue
+        REQUIRE d > 0 OR a = b
+        FOR t from first through last - d
+            IF Open(a, t) AND Open(b, t + d)
+                Occupied(u, v, t, t + d, 4, d * rate, "move/" + u + "/" + v)
+    # Directed links and hours determine LT visits. Rank determines only iteration order.
+    # The return state permits serial depot unloading without a second LT dispatch.
+    # Keep the transition from a completed terminal operation to its stop.
+    # Never re-enter a customer approach without a drive from a different site.
+
+PROCEDURE Builder.Service(service, pickup, boxes)
+    o := data.Orders[service.Order]
+    site := o.From if pickup else o.To
+    own := parcel exists AND parcel.RequestId = o.RequestId
+    IF NOT Accessible(site) OR (own AND leg.Index != service.Index) THEN return
+    action := ("load/" if pickup else "unload/") + o.RequestId
+    point := action + "/" + site
+    arrival, pass := "a/" + point, "p/" + point
+    ownEnd := own AND NOT pickup
+    atDepot := mode = LT AND site = home
+    onward := "d/site/" + site
+    IF atDepot THEN onward := StopState(home) if pickup else "return/" + home
+    departure := "d/" + point if ownEnd else onward
+    entrance := "initial/" + point if own AND pickup else arrival
+    customer := NOT atDepot AND site absent from data.Stops
+    IF atDepot THEN approach := onward
+    ELSE IF site in data.Stops THEN approach := StopState(site)
+    ELSE
+        approach := "a/site/" + site
+        IF site newly added to serviceArrivals
+            append (site, approach) to destinations
+            Dwell(site, approach)
+    IF NOT atDepot AND onward newly added to serviceDepartures
+        append (site, onward) to origins
+        Dwell(site, onward)
+    # Customer approaches have no outgoing drive. The road and any waiting at
+    # the site are independent of which order will be handled or passed next.
+
+    lo := max(first, o.Release, (o.PickMin if pickup else o.DropMin))
+    hi := min(last, (o.PickMax if pickup else o.DropMax))
+    h := data.Handling
+    FOR t from lo through hi
+        end := t + h
+        IF end > data.Horizon OR (NOT ownEnd AND end > last) THEN continue
+        IF NOT Open(site, t) OR NOT Open(site, end) THEN continue
+        IF own AND pickup THEN layer.Add("S", Node(entrance, t), t, t, 1, 0)
+        Occupied(approach, arrival, t, t, 4, 0, "move/" + approach + "/" + arrival)
+        IF customer
+            # After an earlier operation, wait at onward until departure or selection.
+            Occupied(onward, arrival, t, t, 4, 0, "move/" + onward + "/" + arrival)
+        IF ownEnd THEN layer.Add(Node(departure, end), "T", end, end, 2, 0)
+        # DropMax bounds the start of unloading. The proof names the arrival state at exit.
+        # Here a served package finishes unloading within the horizon before entering T.
+
+        IF vehicle exists AND pickup AND data.LiteralTransferWindow AND end > hi THEN continue
+        IF boxes exists AND (vehicle exists OR own)
+            BoxHandling(boxes, pickup, action, entrance, departure, t, end)
+            IF own AND size(boxes) > 1 AND end <= last
+                Occupied(arrival, onward, t, end, (14 if pickup else 15), 0, action)
+                # This box may ride through a sibling's separate operation.
+        ELSE IF vehicle exists OR own
+            handled := "loaded/" + point if pickup else departure
+            rate := vehicle.Handling if vehicle exists else parcel.Handling
+            op := Occupied(entrance, handled, t, end, (5 if pickup else 6), h * rate, action)
+            op.OperationOrder := o.Id
+            IF pickup
+                mid := Node("ts/" + point, end)
+                mark := service.Key if vehicle exists else null
+                layer.Add(Node(handled, end), mid, end, end, 12, 0, mark=mark)
+                layer.Add(mid, Node(departure, end), end, end, 13, 0)
+                # The two zero-time boarding phases follow positive loading time.
+                # Only the vehicle marks the first leg. Custody stays on that vehicle.
+        ELSE
+            Occupied(arrival, departure, t, end, (14 if pickup else 15), 0, action)
+            # Another package stays aboard during the matching vehicle operation 5 or 6.
+
+        IF end > hi THEN continue
+        f := 8 if pickup else 10
+        rate := vehicle.Pass if vehicle exists else parcel.Handling
+        Occupied(arrival, pass, t, end, f, h * rate, "passI/" + point).PassPoint := point
+        Occupied(pass, onward, end, end, f + 1, 0, "passII/" + point)
+        # Aboard packages can pass their own points. Only the initial entrance
+        # can load an own package. Only unloading can reach its private exit.
+        # Both passing phases start within the visited order's service window.
+        # This narrows the proof's broader interval for a package passing another order.
+
+PROCEDURE Builder.BoxHandling(boxes, pickup, action, entrance, departure, t, end)
+    f := 5 if pickup else 6
+    done := "handled/" + action
+    rate := vehicle.Handling if vehicle exists else parcel.Handling
+    Set HandlingStart := t on all edges created by this procedure and its local functions.
+    interval := Occupied(entrance, done, t, end, f, data.Handling * rate, action)
+    enter, exit := interval.To, Node(departure, end)
+    # Each vehicle spends one interval. All participating and through boxes
+    # occupy separate places on that vehicle's timed resource.
+    LOCAL Member(id, from, to)
+        key := "box/" + action + "/" + id
+        selected := Node("board/" + key, end) if pickup else to
+        member := layer.Add(from, selected, end, end, f, 0,
+                            resource=Action(key, t, end), leg=leg.Key if parcel exists else null)
+        member.OperationOrder := id
+        IF pickup
+            mid := Node("ts/" + key, end)
+            layer.Add(selected, mid, end, end, 12, 0, mark=chains[id][0].Key if vehicle exists else null)
+            layer.Add(mid, to, end, end, 13, 0)
+    IF parcel exists
+        Member(parcel.Id, enter, exit)
+        return
+    Link(u, v) := layer.Add(u, v, end, end, f, 0)
+    ChooseMembers(enter, exit, end, size(boxes), i -> "box/" + action + "/" + boxes[i],
+                  Link, (i, u, v) -> Member(boxes[i], u, v))
+    # Only the individual box member contributes to its handling equality.
+    # The unique member resource ties that box to its own vehicle and interval.
+
+PROCEDURE Builder.Transfer(sender, receiver)
+    package := parcel exists
+    send := (leg.Key = sender.Key) if package else Eligible(sender)
+    receive := NOT package AND Eligible(receiver)
+    site := sender.To
+    IF NOT (send OR receive) OR NOT Accessible(site) THEN return
+    o := data.Orders[sender.Order]
+    half := data.Transfer / 2
+    begin := max(first, o.Release, o.PickMin)
+    cutoff := o.PickMax if vehicle exists AND data.LiteralTransferWindow else o.DropMax
+    FOR t from begin through min(last - data.Transfer, cutoff - half)
+        IF (t - begin) mod 256 = 0 THEN call the layer's time check if supplied
+        mid := t + half
+        end := mid + half
+        IF NOT Open(site, t) OR NOT Open(site, end) THEN continue
+        key := o.Id + "/" + sender.Index + "/" + site + "/" + mid
+        IF NOT package
+            append (o, key, receiver.Key if receive else null) to windows[site, t]
+            continue
+        station := StopState(site)
+        state := Node("ts/" + key, mid)
+        after := receiver.Key + "/" + station + "@" + end
+        cost := half * o.Travel
+        layer.Add(Node(station, t), state, t, mid, 12, cost, send=key, receive=key).TransferStart := t
+        layer.Add(state, after, mid, end, 13, cost).TransferStart := t
+
+    # In pickup mode both vehicle halves start within the pickup window as in the proof.
+    # In service mode the vehicle midpoint cutoff is DropMax. Either cutoff may be earlier.
+    # In both modes the package finishes the terminal handover by DropMax.
+    # Each package enters the next leg only after both halves. Its unique key
+    # must match one sending vehicle and one receiving vehicle.
+
+PROCEDURE Builder.Exchange(site, t, options)
+    mid, end := t + data.Transfer / 2, t + data.Transfer
+    station := StopState(site)
+    enter, exit := private vehicle states for this site and midpoint
+    Set TransferStart := t on every edge created below, including zero-time edges.
+    layer.Add(Node(station, t), enter, t, mid, 12, 0, resource=Action("hold/" + station, t, mid))
+    layer.Add(exit, Node(station, end), mid, end, 13, 0, resource=Action("hold/" + station, mid, end))
+    sends := options with null Mark by descending Release, then ascending ordinal Key
+    receipts := options with a Mark by ascending Release, then ascending ordinal Key
+    # New releases extend the two outer ends. Existing paths keep their action IDs.
+    # The two timed halves consume duty once. Each vehicle incurs a transfer cost per box.
+    Link(u, v) := layer.Add(u, v, mid, mid, 12, 0)
+    items := sends followed by receipts
+    LOCAL Member(i, before, after)
+        o, key, mark := items[i]
+        layer.Add(before, after, mid, mid, 12, o.Travel * data.Transfer, mark=mark,
+                  send=(key if mark is null else null), receive=(key if mark exists else null))
+    ChooseMembers(enter, exit, mid, size(items), i -> items[i].Key, Link, Member)
+    # Outgoing packages leave before incoming packages join at the same instant.
+
+PROCEDURE Builder.ChooseMembers(enter, exit, time, count, Key, Link, Member)
+    previous, scan := null, null
+    FOR i from 0 through count - 1
+        before, after := distinct take and taken states for Key(i) at time
+        Link(enter, before)
+        IF previous exists
+            next := scan state for Key(i) at time
+            Link(previous, next)
+            IF scan exists THEN Link(scan, next)
+            Link(next, before)
+            scan := next
+        Member(i, before, after)
+        Link(after, exit)
+        previous := after
+    # Entry chooses the first package. Scanning skips intervening choices.
+    # Only a chosen package can lead to exit. Every nonempty subset has one path.

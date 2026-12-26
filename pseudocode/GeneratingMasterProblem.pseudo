@@ -1,0 +1,233 @@
+PURPOSE Build a split-route master and audit the prices of an optimal restricted P3 LP.
+INPUT Solver environment, graph, route pool, form, literal flag, optional fixedZero set, budget and log.
+OUTPUT Solution with status, incumbent values if available and audited scores only for an optimal LP.
+SOURCE src/RouteMaster.cs RouteMaster.Solve
+SOURCE src/RouteMaster.cs Builder.Build
+SOURCE src/RouteMaster.cs Builder.AddServiceRows
+SOURCE src/RouteMaster.cs Builder.AddCoupling
+SOURCE src/RouteMaster.cs RouteMaster.ProductRows
+SOURCE src/RouteMaster.cs RouteMaster.LinearCapacity
+SOURCE src/RouteMaster.cs Builder.ReadSolution
+SOURCE src/RouteMaster.cs Builder.AuditPricing
+SOURCE src/RouteMaster.cs Builder.AuditColumn
+SOURCE src/RouteMaster.cs RouteMaster.Written32
+SOURCE src/RouteMaster.cs RouteMaster.Written37
+EQUATIONS (18)-(32), (37)
+
+# A_B_generator.pseudo defines the incidences and Builder.Unit and Builder.Services.
+# Form.P2 uses binary route choices and quadratic capacity. Form.P3 is the
+# continuous relaxation. Form.Integer makes both route choices and W binary.
+# GeneratingMasterProblemQ.pseudo covers static comparisons and integer recovery.
+# Every solve rebuilds the master, including the rows indexed by vehicle route.
+
+PROCEDURE RouteMaster.Solve(env, graph, pool, form, literal, fixedZero, seconds, log = null)
+    Start the clock and require a finite budget.
+    IF seconds <= 0 THEN RETURN an empty Solution with Status = TIME_LIMIT
+    Require form in {Form.P2, Form.P3, Form.Integer}.
+    IF fixedZero is nonempty
+        Require form = Form.P3 and fixedZero to be a subset of this pool by object identity.
+    Create a disposable model and its Builder for this graph, pool, form, literal flag and clock.
+    Builder.Build(fixedZero, log)
+    IF form = Form.P2 THEN set NonConvex = 2
+    IF form != Form.P3 THEN set MIPGap = 0, MIPGapAbs = 0 and IntFeasTol = Search.Tol
+    Update the model.
+    remaining := seconds - elapsed seconds
+    IF remaining <= 0 THEN RETURN an empty Solution with Status = TIME_LIMIT
+    Optimize with TimeLimit = remaining.
+    RETURN Builder.ReadSolution()
+
+    # Builder raises a timeout at elapsed seconds >= seconds. It polls during
+    # route, service, resource, product and capacity construction, on each
+    # P3 W read and during price auditing. A timeout during Build or ReadSolution returns
+    # an empty TIME_LIMIT result. A solver time limit can leave an incumbent.
+
+PROCEDURE Builder.Build(fixedZero, log)
+    domain := continuous if form = Form.P3 else binary
+    FOR each route r in pool
+        Require r.Layer to be the current layer for r.Owner and r.Key to be unique.
+        IF not literal THEN require Execution.ValidRoute(graph.Data, r)
+        c[r] := r.Cost * (graph.Data.EtaK for vehicles, graph.Data.EtaR for packages)
+        Require finite c[r].
+        upper := 0 if fixedZero is present and contains r else 1
+        Create x[r] in domain with bounds [0, upper].
+        # A probe keeps the real objective and rows. Fix the upper bound directly
+        # so the candidate column acquires no extra equality or fixing dual.
+    Minimize sum(c[r] * x[r] for r in pool).
+    FOR each layer in graph.Layers
+        choice[layer.Id] := add sum(x[r] for routes owned by layer.Id) = 1
+    # A missing choice gives 0 = 1. A family 3 column covers its owner once.
+    IF not literal THEN Builder.AddServiceRows()
+    Builder.AddCoupling(domain, log)
+
+PROCEDURE Builder.AddServiceRows()
+    balance := empty map of linear expressions, default zero
+    FOR each route r in pool
+        sign := +1 for a vehicle, -1 for a package
+        FOR each event h yielded by Builder.Services(r)
+            balance[h] := balance[h] + sign * x[r]
+    FOR each h in balance
+        service[h] := add balance[h] = 0
+    # Keep one-sided rows. They force unmatched legs, sends, receives or
+    # handling events to zero. A refusal activates none of these events.
+
+PROCEDURE Builder.AddCoupling(domain, log)
+    # Each unit u is a leg or diagnostic order. Resource a identifies one timed
+    # action shared by occupants. Routes l and q belong to vehicles and packages.
+    Phi := empty map of sets
+    FOR each package layer in graph.Packages
+        FOR each edge e in layer.Edges satisfying DirectModel.IsCarried(e)
+            u := Builder.Unit(e.Leg)
+            Require e.Resource and require the leg's order to equal layer.Id.
+            Insert e.Resource into Phi[u].
+    # Phi uses the entire graph, even if no current package column uses a.
+    IF form != Form.P2
+        nW := Planning.Products(pool, Builder.Unit, counts of distinct resources per unit)
+            = sum over l of sum over distinct marked units u on l of size(Phi[u])
+        Log the form, path count, nW, 3 * nW product rows and at most nW capacity rows.
+        exactCount := callback summing over l the size of the union of Phi[u]
+                      over distinct marked units u on l
+        Planning.CheckLinearSize(size(pool), nW, size(choice) + size(service), exactCount)
+
+    U := empty map of linear expressions
+    FOR each package route q in pool
+        FOR each carried edge e in q.Edges
+            Accumulate x[q] in U[Builder.Unit(e.Leg), e.Resource].
+    FOR each vehicle route l in pool
+        Cp[l] := graph.Data.Fleet[l.Owner].Capacity
+        Require Cp[l] > 0.
+        load := empty map of linear expressions
+        Initialize products[l] and capacity[l] as empty collections.
+        FOR each distinct unit u in {Builder.Unit(m) for m in l.Marks}
+            # Here d[l,u] = 1. When d[l,u] = 0, (26) and W >= 0 force W = 0.
+            # Omit that block and extend its product duals by zero.
+            FOR each a in Phi[u], treating a missing set as empty
+                IF form = Form.P2 and U[u,a] is absent THEN CONTINUE
+                use := U[u,a] if present else the zero expression
+                Initialize load[a] to zero on first encounter.
+                IF form = Form.P2
+                    load[a] := load[a] + use
+                ELSE
+                    Create W[l,u,a] in domain with bounds [0, 1] and zero cost.
+                    Save W[l,u,a] for solution checks.
+                    rows := RouteMaster.ProductRows(use, x[l], W[l,u,a])
+                    Add the three rows and store their handles with (u, a) in products[l].
+                    load[a] := load[a] + W[l,u,a]
+        FOR each a in load
+            b[l,a] := indicator(a in l.Resources)
+            coefficient := Cp[l] * b[l,a]
+            IF form = Form.P2
+                Add RouteMaster.QuadraticCapacity(coefficient, x[l], load[a]) >= 0.
+            ELSE
+                capacity[l,a] := add RouteMaster.LinearCapacity(coefficient, x[l], load[a]) >= 0
+    # One row per (l, a) aggregates every applicable unit. Retain the block
+    # even at b[l,a] = 0. For the linear forms also retain zero-use factors.
+
+PROCEDURE RouteMaster.ProductRows(packageUse, selected, w)
+    RETURN the following left sides, added in this order with the displayed bounds
+        gamma    (25)    packageUse - w              >=  0
+        beta     (26)    selected - w                >=  0
+        alpha    (27)    w - selected - packageUse   >= -1
+    # With binary choices these impose W[l,u,a] = x[l] * U[u,a] for d[l,u] = 1.
+    # Fractional P3 choices satisfy the inequalities without a product equality.
+
+PROCEDURE RouteMaster.LinearCapacity(coefficient, selected, load)
+    RETURN coefficient * selected - load    # (28) in the solver's >= orientation
+
+PROCEDURE Builder.ReadSolution()
+    result.Status := OPTIMAL, INFEASIBLE, TIME_LIMIT or "STATUS_" + the solver code
+    result.Feasible := model.SolCount > 0
+    IF not result.Feasible THEN RETURN result with Optimal = false and Objective = NaN
+    result.Optimal := (model.Status = OPTIMAL)
+    result.Objective := model.ObjVal
+    objective := 0
+    FOR each route r in pool
+        value := x[r].X
+        Require finite value in [-Search.Tol, 1 + Search.Tol].
+        IF form != Form.P3 THEN require Search.Binary(value)
+        result.Values[r] := value
+        weight := graph.Data.EtaK for vehicles, graph.Data.EtaR for packages
+        objective := objective + (value * weight) * r.Cost
+    Check objective against result.Objective.
+    FOR each stored W
+        Require finite W.X in [-Search.Tol, 1 + Search.Tol].
+        IF form = Form.P3
+            IF not Search.Binary(W.X) THEN result.FractionalProducts := true
+        ELSE
+            Require Search.Binary(W.X).
+    IF form = Form.P3 and result.Optimal THEN Builder.AuditPricing(result)
+    RETURN result
+    # Each numeric Check requires finite values and absolute difference at most
+    # 1e-6 + 1e-9 * max(abs(actual), abs(expected)).
+
+PROCEDURE Builder.AuditPricing(result)
+    # Use Pi values from this one optimal LP for every column, even at upper bound zero.
+    prices := new Pricing
+    Copy finite choice and service row Pi values to prices.Choice and prices.Service.
+    IF not literal
+        Prepare prices.EdgeCost(graph.Data, layer) for each layer as matrixCost[layer].
+        Also prepare prices.EdgeCost(graph.Data, layer, true) for packages as printedCost[layer].
+        # These functions read prices.Products as populated below.
+
+    FOR each vehicle route l
+        ownership := prices.Choice[l.Owner]
+        beta := alpha := writtenBeta := writtenAlpha := 0
+        FOR each (u, a, rows) in products[l]
+            beta := beta + rows.Beta.Pi
+            alpha := alpha + rows.Alpha.Pi
+            IF a in l.Resources
+                writtenBeta := writtenBeta + rows.Beta.Pi
+                writtenAlpha := writtenAlpha + rows.Alpha.Pi
+            Accumulate finite (rows.Gamma.Pi, rows.Alpha.Pi) in prices.Products[u,a].
+        credit := sum(Cp[l] * b[l,a] * capacity[l,a].Pi for a in capacity[l])
+        # Credit uses each physical row once. Matrix beta and alpha terms use
+        # service incidence d[l,u]. Printed (32) weights them by action use.
+        rebuilt := c[l] - ownership - beta + alpha - credit
+        written := RouteMaster.Written32(c[l], 0 if l.Idle else ownership,
+                                        writtenBeta, writtenAlpha, credit)
+        Builder.AuditColumn(result, l, rebuilt, written)
+        IF not literal
+            Check sum(matrixCost[l.Layer](e) for e in l.Edges) - beta + alpha - credit
+                against result.Matrix[l].
+
+    FOR each package route q
+        coverage := prices.Choice[q.Owner]
+        gamma := alpha := 0
+        FOR each carried edge e in q.Edges
+            price := prices.Products[Builder.Unit(e.Leg), e.Resource] or (0, 0)
+            gamma := gamma + price.Gamma
+            alpha := alpha + price.Alpha
+        rebuilt := c[q] - coverage - gamma + alpha
+        IF q.Idle
+            written := RouteMaster.Written37(c[q], 0, 0, 0)
+        ELSE
+            written := RouteMaster.Written37(c[q], coverage, gamma, alpha)
+        Builder.AuditColumn(result, q, rebuilt, written)
+        IF not literal
+            Check sum(matrixCost[q.Layer](e) for e in q.Edges) against result.Matrix[q].
+            Check sum(printedCost[q.Layer](e) for e in q.Edges) against written.
+    IF not literal THEN result.Prices := prices
+
+PROCEDURE RouteMaster.Written32(weightedCost, ownership, beta, alpha, capacityCredit)
+    RETURN weightedCost - ownership - beta + alpha - capacityCredit
+
+PROCEDURE RouteMaster.Written37(weightedCost, coverage, gamma, alpha)
+    RETURN weightedCost - coverage - gamma + alpha
+
+PROCEDURE Builder.AuditColumn(result, route, rebuilt, written)
+    IF not literal
+        sign := +1 for a vehicle, -1 for a package
+        FOR each event h yielded by Builder.Services(route)
+            rebuilt := rebuilt - sign * service[h].Pi
+    variable := x[route]
+    column := model.GetCol(variable)
+    reduced := variable.Obj
+    FOR i from 0 through column.Size - 1
+        reduced := reduced - column.GetCoeff(i) * column.GetConstr(i).Pi
+    Check reduced against variable.RC and rebuilt against reduced.
+    Require finite written.
+    result.Matrix[route] := reduced
+    result.Written[route] := written
+    # The matrix always includes the choice dual. Direct S to T paths lack
+    # the dispatch or pickup indicator in the printed scores. Neither printed
+    # formula includes the extra operational service equalities. A fixed
+    # candidate can have nonunique duals. Reoptimize after release to measure gain.

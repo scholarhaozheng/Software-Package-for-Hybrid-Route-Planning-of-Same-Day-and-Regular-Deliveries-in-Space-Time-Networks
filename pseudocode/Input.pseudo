@@ -1,0 +1,233 @@
+PURPOSE Validate case records, construct package legs and estimate the LT workload and model size.
+INPUT Case lines passed by Cargo.Parse, followed by the eligible Case, graph or route pool for sizing.
+OUTPUT Case with directed travel times and ordered legs, advisory estimates and linear master size checks.
+SOURCE src/Input.cs Input.Parse
+SOURCE src/Input.cs Input.Measure
+SOURCE src/Input.cs Input.TravelMinutes
+SOURCE src/Planning.cs Planning.RegularUpper
+SOURCE src/Planning.cs Planning.DenseDepotPairs
+SOURCE src/Planning.cs Planning.Estimate
+SOURCE src/Planning.cs Planning.ResourceCounts
+SOURCE src/Planning.cs Planning.Inspect
+SOURCE src/Planning.cs Planning.Products
+SOURCE src/Planning.cs Planning.CheckLinearSize
+EQUATIONS (1)-(4), (17), (25)-(28)
+
+PROCEDURE Input.Measure(token)
+    Read a positive decimal with optional leading plus, decimal point and signed base-10 exponent.
+    digits := whole and fractional digits concatenated, removing leading zeros
+    REQUIRE at least one remaining digit
+    power := checked Int32(exponent or zero) minus fractional digit count, checked in Int32
+    return (arbitrary-precision integer value of digits, power, length of digits)
+
+PROCEDURE Input.TravelMinutes(distance, speed)
+    (n, a, i), (d, b, j) := distance, speed
+    shift := a - b in signed 64-bit arithmetic
+    IF i + shift - j < 0 THEN return 1
+    REQUIRE i + shift - j <= 9
+    IF shift > 0 THEN n := n * 10^shift
+    IF shift < 0 THEN d := d * 10^(-shift)
+    (q, r) := integer quotient and remainder of n divided by d
+    minutes := q + indicator(r != 0)
+    REQUIRE minutes < floor(Int32.MaxValue / 4)
+    return minutes
+
+PROCEDURE Input.Parse(lines)
+    c := empty Case
+    speeds := empty map
+    links := empty list
+    # Fields below follow the input order. Keywords and identifiers are case-sensitive.
+    # Parse integers as signed 32-bit values and floating point numbers with invariant culture.
+    # Id accepts one or more ASCII letters, digits, underscores or hyphens.
+    # Kind accepts LT or ADR. Num requires a finite nonnegative value.
+    FOR each line with its one-based line number
+        discard text beginning at "#" and split the remainder on whitespace
+        IF no fields remain THEN continue
+        match exactly one record format below, checking field count and type
+        reject duplicate case or limits records and duplicate dictionary insertions
+        report malformed records, invalid fields or numeric overflow with the line number
+
+        case depot horizon handling transfer pre period delay etaK etaR transferWindow
+            assign the depot ID, integer times and nonnegative objective weights to c
+            REQUIRE transferWindow in {"pickup", "service"}
+            c.LiteralTransferWindow := transferWindow = "pickup"
+
+        limits maxPaths maxStates maxRounds maxNodes seconds
+            assign the five integer limits to c in the given order
+
+        stop id rank open close
+            insert Stop(id, rank, open, close) into c.Stops and Site(id, id) into c.Sites
+
+        site id zone
+            insert Site(id, zone) into c.Sites
+
+        speed mode distancePerMinute
+            REQUIRE distancePerMinute > 0
+            insert Input.Measure(distancePerMinute) under mode
+
+        link mode from to distance
+            REQUIRE distance > 0
+            append (mode, from, to, Input.Measure(distance)) to links
+
+        vehicle id mode home capacity duty startMin startMax endMin endMax travel handling wait pass
+            insert a Vehicle into c.Fleet by ID with integer capacity, duty and windows
+            and nonnegative travel, handling, waiting and passing rates
+
+        order id class from to release pickMin pickMax dropMin dropMax travel handling penalty
+            REQUIRE class in {"regular", "regular_pickup", "instant"} and penalty > 0
+            Regular := class in {"regular", "regular_pickup"}
+            Collection := class = "regular_pickup"
+            insert an Order into c.Orders by ID with these flags, endpoint IDs, release,
+            integer windows, nonnegative travel and handling rates and full penalty
+
+    LOCAL Window(a, b) := 0 <= a <= b <= c.Horizon
+    bound := floor(Int32.MaxValue / 4)
+    REQUIRE a case record and 0 < c.Horizon < bound
+    REQUIRE 0 < c.Handling <= c.Horizon and 0 < c.Transfer <= c.Horizon and c.Transfer even
+    REQUIRE c.Pre > 0 and 0 <= c.Delay < c.Period <= c.Horizon and c.EtaK + c.EtaR > 0
+    REQUIRE explicit positive MaxPaths, MaxStates, MaxRounds, MaxNodes and Seconds
+    REQUIRE at least one stop and c.Depot absent from c.Sites
+    FOR each stop s
+        REQUIRE s.Rank > 0 and Window(s.Open, s.Close)
+    FOR each site s
+        REQUIRE s.Zone in c.Stops
+    insert Site(c.Depot, c.Depot) into c.Sites
+    REQUIRE nonempty c.Fleet and c.Orders
+    FOR each vehicle v
+        REQUIRE v.Id absent from c.Orders, v.Capacity > 0 and v.Duty >= 0
+        REQUIRE Window(v.StartMin, v.StartMax) and Window(v.EndMin, v.EndMax)
+        REQUIRE v.StartMin <= v.EndMax and a speed for v.Mode
+        REQUIRE v.Home = c.Depot for LT or v.Home in c.Stops for ADR
+    FOR each (mode, a, b, distance) in links
+        REQUIRE distinct known sites a, b and a speed for mode
+        minutes := Input.TravelMinutes(distance, speeds[mode])
+        REQUIRE 1 <= minutes < bound
+        insert minutes under unique key (mode, a, b) in c.Times
+        # Each direction is supplied independently. Missing links remain absent.
+
+    FOR each order o
+        REQUIRE o.From and o.To in c.Sites
+        REQUIRE Window(o.PickMin, o.PickMax) and Window(o.DropMin, o.DropMax)
+        REQUIRE o.PickMin <= o.DropMax
+        IF o.Regular THEN REQUIRE o.Release <= -c.Pre
+        ELSE REQUIRE -c.Pre < o.Release < c.Horizon
+        origin := c.Sites[o.From].Zone
+        destination := c.Sites[o.To].Zone
+        IF o.Collection
+            REQUIRE o.From != c.Depot and o.From absent from c.Stops
+            REQUIRE o.To = origin OR o.To = c.Depot
+        ELSE
+            REQUIRE o.To != c.Depot and o.Regular = (o.From = c.Depot)
+
+        index := 0
+        LOCAL Add(mode, from, to, home)
+            key := o.Id + "/" + index
+            c.Segments[key] := Leg(key, o.Id, from, to, home, index, mode)
+            index := index + 1
+
+        IF o.Collection
+            Add(ADR, o.From, origin, origin)
+            IF o.To = c.Depot THEN Add(LT, origin, c.Depot, c.Depot)
+            # Unload at the declared endpoint. A pickup ending at its terminal is complete there.
+        ELSE IF NOT o.Regular AND origin = destination
+            Add(ADR, o.From, o.To, origin)
+        ELSE
+            IF NOT o.Regular THEN Add(ADR, o.From, origin, origin)
+            Add(LT, origin, destination, c.Depot)
+            Add(ADR, destination, o.To, destination)
+    return c to Cargo.Parse for any declared unit expansion or rejection
+
+PROCEDURE Planning.RegularUpper(c, includeTravel)
+    movement := 0
+    IF includeTravel
+        outbound := positive c.Travel(LT, c.Depot, s) over terminals s
+        inbound := positive c.Travel(LT, s, c.Depot) over terminals s
+        movement := min(outbound, default Int32.MaxValue) + min(inbound, default Int32.MaxValue)
+        # Use 64-bit arithmetic. The two minima may use different terminals.
+    upper := 0
+    FOR each LT v
+        available := max(0, min(v.Duty, v.EndMax - v.StartMin) - movement - c.Transfer)
+        upper := upper + floor(available / c.Handling)
+    return upper
+    # Count loading and unloading operations at the DC. Several boxes from one
+    # order can share an operation. Deduct one terminal handover per active LT.
+
+PROCEDURE Planning.DenseDepotPairs(c)
+    # Estimated number of candidate connections between depot loading states before reachability filtering.
+    forward := eligible boxes with Regular and without Collection
+    ticks := sum over forward of max(0, DropMax - max(Release, PickMin) + 1)
+    return ticks * size(forward) * (size(forward) - 1)
+
+PROCEDURE Planning.Estimate(c, log)
+    count boxes by service type and collection destination
+    regular := group regular delivery boxes and pickup boxes bound for the DC by RequestId
+    # The lower bound assumes full service for these groups. Instant orders have no DC operation.
+    largest := maximum capacity among LTs or zero if none
+    minimum := sum of ceil(size(group) / largest) over regular if largest > 0 else 0
+    upper := Planning.RegularUpper(c, true)
+    log box counts by type, regular order and box counts for DC service, minimum DC operations
+        (unavailable for demand without an LT), both upper bounds and
+        estimatedDenseDepotPairs = Planning.DenseDepotPairs(c)
+    arrivals := counters defaulting to zero
+    origins := sets defaulting to empty
+    FOR each group of c.Segments.Values grouped by Order
+        chain := group sorted by ascending Index
+        FOR each (leg, site) in [(chain[0], chain[0].From), (chain.last, chain.last.To)]
+            key := (leg.Mode, leg.Home)
+            increment arrivals[key]
+            add site to origins[key]
+    travel := 0
+    LOCAL Accumulate(mode, home, ticks)
+        hubs := size(c.Stops) + 2 if LT else 1
+        departures := size(origins[mode, home]) if ADR else 0
+        targets := arrivals[mode, home]
+        selectors := (2 if ADR else 1) * targets
+        travel := travel + ticks * ((hubs + departures) * (hubs + targets) + selectors)
+        # A customer operation may start from either the arrival or departure state.
+    FOR each vehicle v
+        Accumulate(v.Mode, v.Home, v.EndMax - v.StartMin + 1)
+    FOR each leg l
+        o := c.Orders[l.Order]
+        Accumulate(l.Mode, l.Home, max(0, o.DropMax - max(o.Release, o.PickMin) + 1))
+    log travel as an all-visible family 4 slot bound before link, window and reachability filtering
+    IF largest = 0 AND regular is nonempty THEN warn that truck service is unavailable
+    ELSE IF minimum > upper THEN warn that required DC operations exceed the LT time bound
+    # Estimation leaves every order and limit unchanged and builds no graph.
+
+PROCEDURE Planning.ResourceCounts(g, whole)
+    FOR each package layer and each edge e in that layer with DirectModel.IsCarried(e)
+        unit := g.Data.Segments[e.Leg].Order if whole else e.Leg
+        add e.Resource to the set for unit
+    return the number of distinct resources per unit across the graph
+
+PROCEDURE Planning.Inspect(g, log)
+    counts := Planning.ResourceCounts(g, false)
+    total := 0
+    FOR each vehicle layer v
+        FOR each distinct non-null Mark k on v.Edges
+            total := total + counts.get(k, 0)
+    w := g.Data.MaxPaths * total
+    log scenario W = w, product rows = 3*w and at most w capacity rows
+    # Assumes MaxPaths routes per vehicle, each with all its reachable marks.
+    # Extra support, inherited and later pricing routes are outside this scenario.
+
+PROCEDURE Planning.Products(g, pool, whole=false)
+    unit(k) := g.Data.Segments[k].Order if whole else k
+    return Planning.Products(pool, unit, Planning.ResourceCounts(g, whole))
+
+PROCEDURE Planning.Products(pool, unit, counts)
+    w := 0
+    FOR each vehicle route r in pool
+        FOR each distinct u in {unit(k) for k in r.Marks}
+            w := w + counts.get(u, 0)
+    return w
+    # Exact for the given linear master pool. Include resources absent from r.Resources.
+
+PROCEDURE Planning.CheckLinearSize(paths, w, sharedRows, capacityRows)
+    limit := Int32.MaxValue
+    REQUIRE paths + w <= limit
+    baseRows := 3*w + sharedRows
+    REQUIRE baseRows <= limit
+    IF baseRows + w > limit
+        REQUIRE baseRows + capacityRows() <= limit
+    # Evaluate the distinct capacity row count only when its upper bound is inconclusive.

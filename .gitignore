@@ -1,0 +1,24 @@
+**/bin/
+**/obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.log
+*.lp
+*.mps
+*.sol
+*.ilp
+*.lic
+.env
+artifacts/
+/VERSION_STATUS.md
+
+# Keep local inputs and outputs out of the public tree.
+/examples/
+/data/
+/results/
+/src/*.txt
+/src/*.json
+/src/*.csv
+/src/*.xml

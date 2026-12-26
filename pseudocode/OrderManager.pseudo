@@ -1,0 +1,101 @@
+PURPOSE Apply the operator's cargo decisions and identify the packages known at each decision epoch.
+INPUT Original case lines, optional cargo records and log callback, decision time and implementation cut.
+OUTPUT Eligible boxes with their own leg keys, local cargo events and pickup status for reporting.
+SOURCE src/Cargo.cs Cargo.Parse
+SOURCE src/Cargo.cs Cargo.Allowed
+SOURCE src/Epochs.cs Epochs.PickupStatus
+SOURCE src/Epochs.cs Epochs.Run
+
+PROCEDURE Cargo.Allowed(kind, units)
+    IF kind = "standard" THEN return units = 1
+    IF kind = "split" THEN return units >= 2
+    IF kind in {"unsplittable", "perishable", "special"} THEN return units = 0
+    return false
+
+PROCEDURE Cargo.Parse(lines, log)
+    REQUIRE lines is present
+    input := empty list
+    decisions := empty map keyed by original order ID with ordinal comparison
+    FOR each original line
+        row := remove text beginning at "#" and split on whitespace
+        IF row is empty OR row[0] != "cargo"
+            append original line to input
+            continue
+        append a blank line to input to preserve original line numbers
+        REQUIRE exactly four fields in the form cargo orderId kind units
+        REQUIRE a digits-only decimal Int32 for units and Cargo.Allowed(kind, units)
+        REQUIRE orderId absent from decisions
+        decisions[orderId] := (kind, units, size(input))
+        # Invalid counts and duplicates are input errors at this line.
+
+    data := Input.Parse(input)                 # Validate even orders marked for rejection.
+    IF decisions is empty THEN return data
+    packages := size(data.Orders)
+    segments := size(data.Segments)
+    chains := snapshot of original legs grouped by Order
+    FOR each (id, decision) in decisions
+        REQUIRE id in data.Orders, otherwise report the unknown ID and decision line
+        change := decision.units - 1 using 64-bit arithmetic
+        packages := packages + change
+        segments := segments + change * size(chains[id])
+    REQUIRE packages + size(data.Fleet) <= Int32.MaxValue and segments <= Int32.MaxValue
+
+    reserved := original order IDs union vehicle IDs union site IDs
+    FOR each id in decisions in ordinal ID order
+        (kind, count, line) := decisions[id]
+        IF count = 1 THEN continue
+        original := data.Orders[id]
+        remove id from data.Orders
+        remove every leg in chains[id] from data.Segments by its Key
+        IF count = 0
+            log if supplied "CARGO_REJECT_NOTIFY request={id} reason={kind}"
+            continue
+
+        names := empty list
+        suffix := 0
+        WHILE size(names) < count
+            increment suffix
+            child := id + "__unit" + decimal(suffix)
+            IF child in reserved THEN continue
+            add child to reserved and append child to names
+            data.Orders[child] := copy original with Id = child and ParentId = original.Id
+            FOR each leg in chains[id]
+                key := child + "/" + leg.Index
+                data.Segments[key] := copy leg with Key = key and Order = child
+        log if supplied "CARGO_SPLIT request={id} units={count} packages={comma-joined names}"
+    return data
+
+    # Log entries are local events. Rejected requests and removed parents incur no routing penalty.
+    # Each child retains the original class, endpoints, windows, release, rates and full penalty.
+    # Each box has its own route and capacity use. Retain the original ID for
+    # shared handling, independent of the suffix. An empty pool ends dispatch in App.Run.
+
+PROCEDURE Epochs.PickupStatus(o, cut)
+    IF cut > o.PickMax THEN return "expired"
+    IF cut < max(o.PickMin, o.Release) THEN return "future"
+    return "open"
+
+PROCEDURE Epochs.Run(c, solve, log)
+    # Box visibility and reporting within the loop in DynamicUpdate.pseudo.
+    FOR each time in Epochs.Times(c)
+        cut := 0 if time < 0 else min(time + c.Delay, c.Horizon)
+        visible := [o.Id for o in c.Orders if o.Release <= time]
+        # Releases during the implementation delay wait for a later decision epoch.
+        # Keep previous refusals, completed work and expired windows in the visible set.
+        # History enforces accepted service and committed actions on full paths.
+        pass visible to Network.Build and cut to History in this epoch
+        IF a new plan passes all application checks
+            unserved := selected routes with IsVehicle false on their layer and Idle true
+            group unserved by Epochs.PickupStatus(c.Orders[route.Owner], cut)
+            report counts expiredPickup, unservedBeforePickupWindow and unservedWithinPickupWindow
+                from groups "expired", "future" and "open", respectively
+        ELSE keep the previous plan and pool together
+
+    FOR each eligible box o in c.Orders.Values
+        IF no route in the final plan has Owner = o.Id
+            reason := "afterLastEpoch" if o.Release > last decision time else "pending"
+            log noDecision with o.Id, o.Release, reason and Epochs.PickupStatus(o, c.Horizon)
+    FOR each non-vehicle idle route r in final plan order
+        log selectedUnserved with r.Owner and Epochs.PickupStatus(c.Orders[r.Owner], c.Horizon)
+    # Pickup status is a reporting category and does not affect eligibility.
+    # The final service counts and costs are computed in Results.pseudo.

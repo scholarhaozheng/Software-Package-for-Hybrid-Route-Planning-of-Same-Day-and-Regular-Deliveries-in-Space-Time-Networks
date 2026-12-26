@@ -1,0 +1,241 @@
+PURPOSE Price package paths and find independent supporting columns in both directions.
+INPUT Graph, optimal operational P3 prices for pricing, routes, history, branches, limits and optional log.
+OUTPUT Package path weights, separate vehicle and package columns, search counts and truncation flags.
+SOURCE src/Pricing.cs Pricing.EdgeCost
+SOURCE src/RouteMaster.cs RouteMaster.Written37
+SOURCE src/RouteMaster.cs Builder.AuditPricing
+SOURCE src/Execution.cs Execution.ValidRoute
+SOURCE src/Paths.cs Paths.Enumerate
+SOURCE src/Paths.cs Paths.Supports
+SOURCE src/Paths.cs Paths.MatchingPackage
+SOURCE src/Paths.cs Paths.AddSupport
+SOURCE src/Paths.cs Paths.AddVehicleSupport
+SOURCE src/Paths.cs Paths.AddPairSupport
+SOURCE src/Paths.cs Paths.AddPackageSupport
+EQUATIONS (17), (25)-(27), (37)-(40).
+
+PROCEDURE Pricing.EdgeCost(data, layer, printed = false)
+    # Package case. Paths.Expand searches first with printed = true, then false.
+    choice := Pricing.Finite(Choice[layer.Id])
+    legs := 0
+    IF NOT printed
+        legs := Pricing.Finite(sum of Event("leg", u.Key) over all u in data.Legs(layer.Id))
+    # Event returns the finite service dual or zero when this LP lacks the event row.
+    RETURN the following weight function for each edge e
+        require e.Owner = layer.Id
+        w := Pricing.Finite(data.EtaR * e.Cost)
+        IF e.From = S
+            IF NOT printed OR NOT e.Idle THEN w := w - choice
+            IF NOT e.Idle THEN w := w + legs
+        IF DirectModel.IsCarried(e) AND Products contains (e.Leg, e.Resource)
+            (gamma, alpha) := Products[e.Leg, e.Resource]
+            w := w + (alpha - gamma)
+        IF NOT printed
+            IF e.Send exists THEN w := w + Event("send", e.Send)
+            IF e.Receive exists THEN w := w + Event("receive", e.Receive)
+            IF e.HandlingMember THEN w := w + Event("handling", e.Resource)
+        RETURN Pricing.Finite(w)
+    # A handover edge can have both events. Even a leg without movement has a
+    # service incidence, counted exactly once on the served path's source edge.
+
+PROCEDURE RouteMaster.Written37(weightedCost, coverage, gamma, alpha)
+    RETURN weightedCost - coverage - gamma + alpha
+
+PROCEDURE Builder.AuditPricing(result)
+    # Package terms in one optimal operational P3, including the fixed probe.
+    Products[u,a] := sums of gamma and alpha over every vehicle product row block (l,u,a)
+    FOR EACH package route q in this LP
+        c := data.EtaR * q.Cost
+        coverage := Choice[q.Owner]
+        (gamma, alpha) := sum Products[e.Leg, e.Resource] over carried edges e in q
+                          using zero for absent blocks
+        # Carried families are 4 through 11, 14 and 15. Transfer phases 12 and 13 are excluded.
+        IF q.Idle
+            written := RouteMaster.Written37(c, 0, 0, 0)
+        ELSE
+            written := RouteMaster.Written37(c, coverage, gamma, alpha)
+        rebuilt := c - coverage - gamma + alpha
+        Builder.AuditColumn(result, q, rebuilt, written)    # GeneratingMasterProblem.pseudo
+        # AuditColumn adds package service duals in event order and checks
+        # the reconstruction against the actual column and solver RC.
+        check the operational edge sum against result.Matrix[q]
+        check the printed edge sum against written
+        # The direct refusal retains its penalty and its matrix choice coefficient.
+
+PROCEDURE Paths.Enumerate(c, layer, history, branches, limit, ...)    # package layer
+    # Apply the shared label search detailed in SubProblemGeneratorVeh.pseudo.
+    # Paths.Domain handles the single refusal separately.
+    Filter nonidle actions by history and branch decisions for this package.
+    If a carrier is supplied, restrict carried resources on its marked legs
+    and require the matching send or receive key for each marked side of a
+    transfer. The transfer edge has no Leg. Leave the other legs unrestricted
+    by this carrier.
+    Start at S with the selected weight function for both prefix and suffix costs.
+    Extend only along adjacent actions that can still reach T. Respect mandatory
+    actions and prevent duplicate resources or repeated passes at the same
+    point before travel between sites. Vehicle duty and inventory filters
+    apply only when the same search is called on a vehicle layer.
+    At T construct the route and require all mandatory IDs, history acceptance,
+    a fresh key when requested and Execution.ValidRoute below. With a carrier,
+    require Paths.Supports for every leg of this package marked on that carrier.
+    Return paths within the path and state limits. Report a nonempty frontier as clipped.
+
+PROCEDURE Execution.ValidRoute(c, r)
+    # Package checks after Paths.Enumerate follows adjacent edges from S to T.
+    IF r.Idle THEN RETURN r has exactly one edge
+    legs := c.Legs(r.Owner) in index order
+    require a family 1 start and a family 2 finish
+    require no repeated nonnull PassPoint before travel between distinct sites resets the set
+    require exactly one HandlingMember of family 5 and one of family 6
+    require r.Sends = r.Receives as sets and size(r.Sends) = size(legs) - 1
+    stage := 0
+    FOR EACH edge e in r.Edges
+        IF e.Leg exists THEN require e.Leg = legs[stage].Key
+        IF e.Send exists
+            require stage + 1 < size(legs) and Transition.Sender(e.Send) = legs[stage].Key
+            stage := stage + 1
+    RETURN true if all checks pass and stage = size(legs) - 1, false otherwise
+
+PROCEDURE Paths.Supports(vehicle, package, leg)
+    IF package.Idle OR package.Owner differs from leg.Order THEN RETURN false
+    IF leg.Key is absent from vehicle.Marks THEN RETURN false
+    IF package.Load[leg.Key] exists and contains a resource absent from vehicle.Resources
+        RETURN false
+    FOR EACH key in package.Sends with Transition.Sender(key) = leg.Key
+        IF key is absent from vehicle.Sends THEN RETURN false
+    FOR EACH key in package.Receives with Transition.Receiver(key) = leg.Key
+        IF key is absent from vehicle.Receives THEN RETURN false
+    RETURN true
+
+PROCEDURE Paths.MatchingPackage(choices, vehicle, marks)
+    # marks groups all the legs of one order marked on this vehicle.
+    eligible := paths p of this order in choices satisfying Paths.Supports(vehicle, p, u)
+                for every u in marks
+    RETURN the eligible path minimizing Cost, breaking ties by ordinal Key, or null if none
+
+PROCEDURE Paths.AddSupport(graph, history, branches, routes, fresh, known, shared, checkTime, log)
+    packages := fresh if supplied, else a snapshot of all non-idle package routes in routes
+    clipped := Paths.AddVehicleSupport(graph, history, branches, routes, packages, checkTime)
+    IF packages is nonempty AND (shared OR clipped)
+        pairs := Paths.AddPairSupport(graph, history, branches, routes, packages, checkTime, log)
+        clipped := clipped OR pairs
+    recheck := empty list
+    reverse := Paths.AddPackageSupport(graph, history, branches, routes, known, packages, recheck, checkTime, log)
+    IF recheck is empty THEN RETURN clipped OR reverse
+    before := set of keys in routes
+    last := Paths.AddVehicleSupport(graph, history, branches, routes, recheck, checkTime)
+    choices := non-idle package paths in routes grouped by owner
+    pending := 0
+    FOR each vehicle path v in routes with v.Key outside before
+        FOR each group of legs marked on v grouped by order
+            call checkTime if supplied
+            IF Paths.MatchingPackage(choices[group.order], v, group) is null
+                pending := pending + 1
+    if pending > 0 and log supplied, log pendingPackageMatches = pending
+    RETURN clipped OR reverse OR last OR pending > 0
+    # Run every applicable search even if an earlier one was clipped. The last
+    # pass seeks support on all legs without another pair or reverse search.
+
+PROCEDURE Paths.AddVehicleSupport(graph, history, branches, routes, packages, checkTime)
+    c := graph.Data
+    clipped := false
+    # Support calls to Paths.Enumerate use physical costs, no existing-key exclusion,
+    # and the same history and branch filters as in SubProblemGeneratorVeh.pseudo.
+    FOR EACH package p in packages
+        FOR EACH leg u in c.Legs(p.Owner)
+            FOR EACH vehicle v in c.Fleet with v.Mode = u.Mode and v.Home = u.Home
+                call checkTime if supplied
+                Match(r) := r.Owner = v.Id AND Paths.Supports(r, p, u)
+                IF any route in routes matches and every one of its marks m satisfies
+                   m = u.Key OR history.Accepted(c.Segments[m].Order) THEN CONTINUE
+                FOR dedicated IN [true, false] in this order
+                    support := Paths.Enumerate(c, graph.Layers[v.Id], history, branches,
+                                               1, OUT partial, p, u, checkTime, dedicated)
+                    IF partial AND support is empty THEN clipped := true
+                    insert each returned route into routes only if its key is new
+                    IF any route in routes matches THEN BREAK
+    RETURN clipped
+
+PROCEDURE Paths.AddPairSupport(graph, history, branches, routes, packages, checkTime, log)
+    c := graph.Data
+    clipped := false
+    # Try two distinct orders on one vehicle. Keep new schedules first during expansion.
+    targets := set of packages
+    FOR EACH vehicle v in c.Fleet
+        call checkTime if supplied
+        schedules := packages followed by all other non-idle package routes in routes
+        options := empty ordered list
+        FOR EACH p in schedules and each u in c.Legs(p.Owner) matching v.Mode and v.Home
+            actions := ordered IDs of edges e in p with e.Leg = u.Key or with e.Send
+                       whose sender or receiver leg is u.Key
+            keep only the first (p, u) for each distinct (u.Key, actions) in options
+        attempts := 0
+        added := 0
+        capped := false
+        partialSearch := false
+        FOR EACH pair of options i < j in index order with the first schedule in targets
+            call checkTime if supplied
+            (p, u) := options[i]
+            (q, w) := options[j]
+            IF p.Owner = q.Owner THEN CONTINUE
+            IF attempts >= c.MaxStates OR added >= c.MaxPaths
+                capped := true
+                stop both loops for v
+            attempts := attempts + 1
+            IF any route of v already supports both (p, u) and (q, w) THEN CONTINUE
+            support := Paths.Enumerate(c, graph.Layers[v.Id], history, branches,
+                                       1, OUT partial, p, u, checkTime, companion = q, other = w)
+            IF partial AND support is empty THEN partialSearch := true
+            FOR EACH r in support
+                insert r in routes by r.Key
+                added := added + 1
+        clipped := clipped OR capped OR partialSearch
+        if supplied, log v.Id, pairAttempts = attempts, pairAdded = added, pairClipped = capped OR partialSearch
+    RETURN clipped
+    # A limit clips this pass when it skips an eligible pair. Reaching the
+    # limit on the last eligible pair does not skip work. Attempts include
+    # checks that reuse existing support. Additions count only new vehicle paths.
+
+PROCEDURE Paths.AddPackageSupport(graph, history, branches, routes, known, packages, recheck, checkTime, log)
+    c := graph.Data
+    clipped := false
+    checkedPackages := set of packages already checked by AddVehicleSupport
+    targets := empty lookup by order
+    FOR each marked vehicle route v in routes, fresh keys before known keys
+        call checkTime if supplied
+        FOR each group of legs marked on v grouped by order
+            append (v, group) to targets[group.order]
+    IF targets is empty THEN RETURN false
+    schedules := snapshot of non-idle package paths in routes grouped by owner
+    # At initialization include inherited paths. During expansion prioritize
+    # new vehicles, including those just found by single and pair searches.
+    FOR EACH order in targets
+        choices := copy schedules[order] or an empty list
+        attempts := 0
+        added := 0
+        limited := false
+        FOR EACH (v, marks) in targets[order]
+            call checkTime if supplied
+            match := Paths.MatchingPackage(choices, v, marks)
+            IF match exists AND known supplied AND v.Key in known THEN CONTINUE
+            IF match is null
+                IF attempts >= c.MaxStates OR added >= c.MaxPaths
+                    limited := true
+                    CONTINUE
+                attempts := attempts + 1
+                found := Paths.Enumerate(c, graph.Layers[order], history, branches, 1,
+                                         OUT partial, checkTime = checkTime, carrier = v)
+                IF found is empty
+                    limited := limited OR partial
+                    CONTINUE
+                match := first path in found
+                insert match in routes by its key and append it to choices
+                added := added + 1
+            IF match outside checkedPackages
+                insert match in checkedPackages and append it to recheck
+        clipped := clipped OR limited
+        if supplied, log order, packageAttempts = attempts, packageAdded = added, packageClipped = limited
+    RETURN clipped
+    # Existing paths retain object identity. A successful one-path support
+    # search may leave labels open. Only a failed search with labels remaining
+    # or a skipped search due to the per-order caps marks this pass as limited.

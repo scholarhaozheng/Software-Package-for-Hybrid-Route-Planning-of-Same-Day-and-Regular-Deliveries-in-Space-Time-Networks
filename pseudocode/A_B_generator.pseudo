@@ -1,0 +1,125 @@
+PURPOSE Rebind inherited paths, construct an initial route domain and derive separate route incidences.
+INPUT Visible graph, history, branch decisions, inherited routes, optional clock and log.
+OUTPUT Distinct feasible columns by route key, a truncation flag and inputs to the master rows.
+SOURCE src/Paths.cs Paths.Domain
+SOURCE src/Domain.cs Route.Route
+SOURCE src/RouteMaster.cs Builder.Unit
+SOURCE src/RouteMaster.cs Builder.Services
+EQUATIONS (17)-(28)
+
+# A route belongs to one physical vehicle or one package. The package path spans
+# all its legs. A supporting vehicle path is a separate choice in the master.
+# The static comparison builds this domain independently of the direct P1 plan.
+
+PROCEDURE Paths.Domain(graph, history, branches, inherited, out truncated, checkTime = null, log = null)
+    history.CheckGraph(graph)
+    c := graph.Data
+    routes := empty map from ordered route key to Route
+    clipped := false
+
+    LOCAL Add(r)
+        IF r.Key absent from routes AND history.Accepts(r) AND every decision in branches accepts r
+            AND Execution.ValidRoute(c, r)
+            routes[r.Key] := r
+        # A decision applies only to its owner. Membership of the specified
+        # action ID must agree with the decision's Use flag.
+
+    FOR each old path r in inherited
+        Call checkTime if supplied.
+        IF r.Owner is absent from graph.Layers
+            CONTINUE
+        layer := graph.Layers[r.Owner]
+        IF any ID in r.Ids is absent from layer.ById
+            CONTINUE
+        IF r.Layer is the same object as layer
+            Add(r)
+        ELSE
+            current := [layer.ById[e.Id] for e in r.Edges in traversal order]
+            Add(new Route(layer, current))
+    # Rebinding resolves every action in the current graph, including committed
+    # prefixes. A missing committed action would already fail history.CheckGraph.
+    inheritedKeys := snapshot of routes.Keys
+
+    FOR each layer in graph.Layers
+        FOR each family 3 edge e in layer.Edges
+            Add(new Route(layer, [e]))
+        candidates := Paths.Enumerate(c, layer, history, branches, c.MaxPaths,
+            out shortList, checkTime = checkTime, existing = inheritedKeys)
+        clipped := clipped OR shortList
+        FOR each candidate r in candidates
+            Add(r)
+    # The first label search uses raw edge costs, excludes idle connectors and
+    # counts only new paths toward MaxPaths. See SubProblemGeneratorVeh.pseudo.
+
+    supportClipped := Paths.AddSupport(graph, history, branches, routes,
+        fresh = null, known = null, shared = clipped, checkTime = checkTime, log = log)
+    truncated := clipped OR supportClipped
+    RETURN routes.Values sorted by Key in ordinal order
+
+    # Always run AddSupport, including when a previous search was clipped.
+    # Seek vehicle paths for package legs, including shared paths. Reverse
+    # once from all marked vehicle paths, including rebound and supporting
+    # paths, then check leg support for newly matched package schedules.
+    # See SubProblemGeneratorPas.pseudo for the separate support budgets.
+    # Search.Run starts its LP with the idle or inherited members of this
+    # domain. App.Compare uses the entire domain for each static route solve.
+
+PROCEDURE Route.Route(layer, path)
+    # Column fields. See DataStructures.pseudo for the full constructor checks.
+    Require the current layer's edge objects, connected states and contiguous
+        times from S through T without repeated states.
+    r.Layer := layer
+    r.Edges := path in traversal order
+    FOR each edge e in r.Edges
+        Insert e.Id into r.Ids and each nonnull Mark, Resource, Send and Receive
+            into its own set, rejecting repetitions within any set.
+        IF e.Leg and e.Resource are both present THEN insert e.Resource into r.Load[e.Leg]
+    r.Key := ordered edge IDs joined with ";"
+    r.Cost := finite sum of original edge costs, even for a path found with dual weights
+    RETURN r
+    # r.Idle identifies a family 3 vehicle idle or package refusal edge.
+    # Execution.ValidRoute checks the individual path. Execution.Validate checks
+    # joint service and loads when reconstructing an operational integer plan.
+
+PROCEDURE Builder.Unit(mark)
+    Require a nonnull leg key in graph.Data.Segments.
+    leg := graph.Data.Segments[mark]
+    Require leg.Order to have a layer in graph.
+    RETURN leg.Order if literal else leg.Key
+
+COLUMN INCIDENCES
+    Use l for a vehicle route, q for a package route, u for a unit and a for a physical resource.
+    g[l,k] := indicator(l.Owner = k)
+    d[q,r] := indicator(q.Owner = r)
+    d[l,u] := indicator(u in {Builder.Unit(m) for m in l.Marks})
+    b[l,a] := indicator(a in l.Resources)
+    # Each complete choice covers its owner once, including idle and refusal.
+    # A mark starts custody. The diagnostic collapses marks of one order on l
+    # to one binary incidence. P1 instead sums individual family 12 entries.
+
+    b[q,a] := indicator(a in q.Resources)
+    In the product rows, count b[q,a] only for the unit u of the carried
+        edge e with (u, a) = (Builder.Unit(e.Leg), e.Resource).
+    U[u,a] := sum(x[q] over package routes q with this incidence)
+    # This implements the package factor in (21) and (25)-(27). Operational
+    # U distinguishes legs of the same order. Only families 4-11, 14 and 15
+    # contribute. Refusal has zero carried incidences and pays its penalty once.
+
+PROCEDURE Builder.Services(route)
+    # Yield the operational row keys. The master supplies the coefficient sign.
+    IF route.Layer.IsVehicle
+        FOR each mark in route.Marks
+            YIELD ("leg", mark)
+    ELSE IF not route.Idle
+        FOR each visible leg of route.Owner
+            YIELD ("leg", leg.Key)    # Include legs without a carried action.
+    FOR each key in route.Sends
+        YIELD ("send", key)
+    FOR each key in route.Receives
+        YIELD ("receive", key)
+    FOR each edge e in route.Edges with e.HandlingMember
+        Require e.Resource to exist.
+        YIELD ("handling", e.Resource)
+    # Families 14 and 15 contribute load while another package is handled.
+    # Each box has its own service incidence. A shared interval carries load
+    # and cost without an additional handling equality.

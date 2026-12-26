@@ -1,0 +1,36 @@
+PURPOSE Select the LT–ADR operating mode for an input file.
+INPUT Command-line arguments, case file and optional managed solver assembly path.
+OUTPUT Diagnostics or a dispatch report, and a process exit code.
+SOURCE src/App.cs App.Run
+SOURCE src/App.cs App.Optimize
+
+PROCEDURE App.Run(args)
+    REQUIRE exactly two arguments, mode and file, with mode in
+        {--estimate, --inspect, --run, --compare, --diagnose-products}.
+    OTHERWISE print usage and return 64.
+    TRY
+        c := Cargo.Parse(lines of file, log)                         [Input, OrderManager]
+        IF c.Orders is empty, report no dispatch required and return 0.
+        Planning.Estimate(c, log)
+        IF mode = --estimate, return 0.
+        IF mode = --inspect
+            g := Network.Build(c, c.Orders.Keys)      # one key per eligible box
+            FOR EACH layer in g, DirectModel.EnsureAcyclic(layer).
+            Planning.Inspect(g, log)
+            Report counts of layers, legs and actions and the list Epochs.Times(c).
+            RETURN 0 without optimizing.
+        IF LTADR_GUROBI_ASSEMBLY is nonempty, register a resolver for Gurobi110.NET.
+        RETURN App.Optimize(c, mode).
+    ON EXCEPTION, print its type and message and return 1.
+
+PROCEDURE App.Optimize(c, mode)
+    Open a solver environment env and dispose it on exit.
+    IF mode is --compare or --diagnose-products
+        App.Compare(env, c, literal = (mode = --diagnose-products))   [GeneratingMasterProblemQ]
+        RETURN 0. No dispatch follows a static comparison.
+    Report bounded rolling search without a global certificate.
+    result := Epochs.Run(c, planner = Search.Solve with env, log)    [DynamicUpdate, Program]
+    FOR EACH selected route r
+        Report r.Owner, r.Idle, unweightedRouteCost = r.Cost and the action IDs in path order.
+    IF Failed, Unseen, Pending and Limited are all zero, return 0.
+    OTHERWISE return 2. A selected refusal alone does not set these counters.

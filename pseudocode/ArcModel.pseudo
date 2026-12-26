@@ -1,0 +1,202 @@
+PURPOSE Solve static P1 directly on the vehicle and package action layers.
+INPUT Solver environment, graph, history, literal flag and wall-clock budget in seconds.
+OUTPUT One optimal path per layer or an error with the failed check or solver status.
+SOURCE src/DirectModel.cs DirectModel.Solve
+SOURCE src/DirectModel.cs DirectModel.EnsureAcyclic
+SOURCE src/DirectModel.cs DirectModel.AddLayer
+SOURCE src/DirectModel.cs DirectModel.AddPassRows
+SOURCE src/DirectModel.cs DirectModel.AddServiceRows
+SOURCE src/DirectModel.cs DirectModel.IsCarried
+SOURCE src/DirectModel.cs DirectModel.EntryKey
+SOURCE src/DirectModel.cs DirectModel.AddCapacityRows
+SOURCE src/DirectModel.cs DirectModel.CapacityExpression
+SOURCE src/DirectModel.cs DirectModel.Selected
+SOURCE src/DirectModel.cs DirectModel.ExtractRoute
+EQUATIONS (5)-(17)
+
+# App.Compare supplies all eligible boxes, an empty history and cut 0.
+# --compare uses operational leg products. --diagnose-products sets literal
+# for a whole-order algebra check. Both use the graph's configured windows.
+# Neither static mode dispatches a plan. The rolling search uses RouteMaster.
+
+PROCEDURE DirectModel.Solve(env, graph, history, literal, seconds)
+    Start a timer before building the model.
+    scope := "P1 unlinked product diagnostic" if literal else "P1 operational"
+    Reject an empty graph, any empty layer or a nonfinite or nonpositive budget.
+    history.CheckGraph(graph)
+    Create a disposable model and an empty map y from edge objects to variables.
+    FOR each layer in graph.Layers
+        DirectModel.AddLayer(model, layer, graph.Data, history, y)
+    IF not literal
+        DirectModel.AddServiceRows(model, graph, y)
+    DirectModel.AddCapacityRows(model, graph, literal, y)
+    Minimize the sum of the objective terms attached to y.
+    Set NonConvex = 2, MIPGap = 0, MIPGapAbs = 0 and IntFeasTol = Search.Tol.
+    remaining := seconds - elapsed seconds
+    IF remaining <= 0
+        Fail with scope and budget_exhausted_before_solve.
+    Optimize with TimeLimit = remaining.
+    Record scope, solver status and incumbent count.
+    IF status differs from OPTIMAL or there is no incumbent
+        Include objective, bound and gap if an incumbent exists.
+        Fail with the recorded status.
+
+    routes := empty list
+    FOR each layer in graph.Layers
+        IF literal and layer.IsVehicle
+            # Idle costs zero and resolves cost ties in this unlinked diagnostic.
+            r := new Route(layer, all family 3 edges of layer)
+        ELSE
+            selected := all e in layer.Edges with DirectModel.Selected(y[e])
+            r := DirectModel.ExtractRoute(layer, selected)
+        Require history.Accepts(r).
+        Append r to routes.
+    IF not literal
+        Execution.Validate(graph, history, routes)
+    Require Search.Close(Execution.Cost(graph.Data, routes), model.ObjVal).
+    Report any extraction or validation failure with the recorded status.
+    RETURN routes
+
+PROCEDURE DirectModel.EnsureAcyclic(layer)
+    Count incoming edges at every endpoint, including parallel and zero-time edges.
+    Queue all vertices of indegree zero.
+    WHILE the queue is nonempty
+        Remove its first vertex and record it as processed.
+        FOR each outgoing edge of this vertex
+            Decrease its target's indegree by one.
+            Enqueue that target if its indegree becomes zero.
+    Fail if any endpoint remains unprocessed.
+
+PROCEDURE DirectModel.AddLayer(model, layer, data, history, y)
+    DirectModel.EnsureAcyclic(layer)
+    weight := data.EtaK for a vehicle, data.EtaR for a package
+    mandatory := layer is a package and history.Accepted(layer.Id)
+    FOR each edge e in layer.Edges
+        required := history.Requires(e)
+        allowed := history.Allows(e) and not (mandatory and e.Idle)
+        Fail if required and not allowed, or if weight * e.Cost is nonfinite.
+        Create binary y[e] with lower bound 1 if required else 0,
+            upper bound 1 if allowed else 0 and objective coefficient weight * e.Cost.
+    # Family 3 contributes a vehicle idle cost of zero or one package penalty.
+    FOR each state v in {S, T} union all edge endpoints
+        rhs := 1 at S, -1 at T, 0 elsewhere
+        Add sum(y[e] for e leaving v) - sum(y[e] for e entering v) = rhs.
+    # S and T aggregate all admissible times. Every phase and transfer midpoint
+    # has its own internal balance, including the endpoints of connectors.
+    DirectModel.AddPassRows(model, layer, y)
+    IF layer.IsVehicle
+        Add sum((e.End - e.Start) * y[e] for all e) <= data.Fleet[layer.Id].Duty.
+        FOR each family 1 start s with family 2 exits from s.To
+            Add y[s] + sum(y[e] for these exits) <= 1.
+            # Exclude an immediate return through the two connectors alone.
+
+PROCEDURE DirectModel.AddPassRows(model, layer, y)
+    Group the layer's pass I actions (8, 10) by nonnull PassPoint.
+    Skip groups with only one action. Return if no groups remain.
+    For each needed reset time t use one shared continuous variable move[t] in [0,1].
+    Constrain move[t] = sum(y[e] for e.IsTravelBetweenSites with e.Start = t).
+    FOR each remaining point
+        pass[t] := sum(y[e] for this point with e.Start = t)
+        first, last := earliest and latest pass start for this point
+        resets := candidate move starts strictly between first and last
+        IF resets is empty
+            Add sum(pass[t] across all t) <= 1.
+            CONTINUE
+        previous := 0
+        FOR t in the sorted union of pass starts and resets
+            used := previous + pass[t]   # Empty sums are zero.
+            IF t = last
+                Add used <= 1.
+                BREAK
+            IF t in resets THEN used := used - move[t]
+            Create a continuous flag for this point and t in [0, 1] with zero cost.
+            Add used <= flag.
+            previous := flag
+    # A pass and a move between sites both consume time and cannot start
+    # together on a unit path. Only a selected move can reset a used flag.
+
+PROCEDURE DirectModel.AddServiceRows(model, graph, y)
+    # All sums below count selected actions using y. Empty sums equal zero.
+    FOR each visible leg u of package r
+        Add sum(y[e] for vehicle family 12 entries marked u)
+            + sum(y[e] for family 3 edges of package r) = 1.
+
+    FOR each event selector in {Send, Receive, Resource on HandlingMember edges}
+        FOR each nonnull key in either vehicle or package edges for this selector
+            Add sum(y[e] on matching vehicle edges) - sum(y[e] on matching package edges) = 0.
+    # A handover key includes box ID, sending leg index, terminal and midpoint.
+    # Each selected box has one membership resource on its own vehicle.
+    # The shared interval and through actions (14, 15) contribute to
+    # load without requesting another handling event.
+
+    FOR each vehicle k
+        delta[e] := Execution.InventoryChange(e)
+                  = indicator(e.Mark exists) - indicator(e.Send exists) - indicator(e.Unloads)
+        slots := distinct End times for edges of k with delta[e] != 0, ascending
+        previous := 0
+        FOR each t in slots
+            Create continuous stock[t] between 0 and k.Capacity, fixed to 0 at the last slot.
+            Add stock[t] = previous + sum(delta[e] * y[e] for edges of k ending at t).
+            previous := stock[t]
+        # Sum all sends and receipts at each midpoint. A subsequent handover
+        # cannot offset an overload at the current midpoint.
+        FOR each visible leg u
+            boards := family 12 edges on k marked u.Key
+            sends := edges on k whose Send key has Transition.Sender(key) = u.Key
+            receives := edges on k whose Receive key has Transition.Receiver(key) = u.Key
+            IF boards, sends and receives are all empty THEN CONTINUE
+            carried := sum(y[e] for e in boards)
+            Add carried <= 1.
+            IF u is not the final leg of its box
+                Add sum(y[e] for e in sends) = carried.
+                Add sum(e.CommitTime * y[e] for e in sends) >= sum(e.End * y[e] for e in boards).
+            IF u.Index > 0
+                Add sum(y[e] for e in receives) = carried.
+
+PROCEDURE DirectModel.IsCarried(edge)
+    RETURN edge.Family in {4, 5, 6, 7, 8, 9, 10, 11, 14, 15}
+
+PROCEDURE DirectModel.EntryKey(vehicleArc, literal)
+    IF vehicleArc.Family != 12 OR vehicleArc.TransferControl OR
+       (vehicleArc.TransferStart exists AND vehicleArc.End > vehicleArc.Start)
+        RETURN null
+    # Only boarding and individual midpoint selections contribute entries.
+    IF not literal
+        RETURN vehicleArc.Mark     # The sender's earlier boarding already counted.
+    leg := vehicleArc.Mark, falling back to Transition.Sender(vehicleArc.Send)
+    Require a leg key with a nonempty prefix before its last slash.
+    RETURN that prefix as the box ID
+
+PROCEDURE DirectModel.AddCapacityRows(model, graph, literal, y)
+    carried := package edges e satisfying DirectModel.IsCarried(e)
+    Require each e in carried to have a physical Resource and a known Leg owned by e.Owner.
+    unit(e) := e.Owner if literal else e.Leg
+    FOR each vehicle k
+        Group its family 12 edges by DirectModel.EntryKey(e, literal), ignoring null keys.
+        entries[u] := sum(y[e] in group u)
+        # In literal mode this sum can include both boarding and sending for one
+        # box, or vanish entirely. Operational mode counts one marked leg entry.
+        relevant := edges e in carried with unit(e) in the keys of entries
+        FOR each physical resource a represented in relevant
+            physicalUse := sum(y[f] for edges f of k with f.Resource = a)
+            terms := [(y[e], entries[unit(e)]) for e in relevant with e.Resource = a]
+            Add DirectModel.CapacityExpression(terms, physicalUse, k.Capacity) <= 0.
+    # Share one row across all occupants of (k, a), even if physicalUse is zero.
+    # The transferring package's own family 12 and 13 edges lie outside (17).
+
+PROCEDURE DirectModel.CapacityExpression(terms, physicalUse, capacity)
+    RETURN sum(use * entries for (use, entries) in terms) - capacity * physicalUse
+
+PROCEDURE DirectModel.Selected(variable)
+    Require Search.Binary(variable.X).
+    RETURN variable.X > 0.5
+
+PROCEDURE DirectModel.ExtractRoute(layer, selected)
+    Index selected edges by From, rejecting multiple successors at a state.
+    path := empty list
+    v := S
+    WHILE v != T
+        Require an indexed successor of v, remove it and append it to path.
+        v := the removed edge's To state
+    Reject any selected edges left outside the path.
+    RETURN new Route(layer, path)    # See A_B_generator.pseudo.

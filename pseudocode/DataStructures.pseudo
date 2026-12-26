@@ -1,0 +1,185 @@
+PURPOSE Define the LT and ADR case, action identities and separate vehicle and package routes.
+INPUT Validated case records, visible owners, ordered actions and restricted search results.
+OUTPUT Owner layers, stable route keys, action incidences and the records exchanged at each epoch.
+SOURCE src/Domain.cs Case.Travel
+SOURCE src/Domain.cs Case.Legs
+SOURCE src/Domain.cs Transition.Segment
+SOURCE src/Domain.cs Transition.Sender
+SOURCE src/Domain.cs Transition.Receiver
+SOURCE src/Domain.cs Graph.Add
+SOURCE src/Domain.cs Layer.Add
+SOURCE src/Domain.cs Layer.Trim
+SOURCE src/Domain.cs Route.Route
+SOURCE src/Paths.cs Decision.Accepts
+SOURCE src/RouteMaster.cs RouteMaster.Solve
+SOURCE src/Pricing.cs Pricing.EdgeCost
+SOURCE src/Search.cs Search.Solve
+SOURCE src/Epochs.cs Epochs.Run
+EQUATIONS (1)-(4), (17)
+
+ENUM Mode = {LT, ADR}
+RECORD Site(Id, Zone)
+RECORD Stop(Id, Rank, Open, Close)
+RECORD Vehicle(Id, Home, Mode, Capacity, Duty, StartMin, StartMax, EndMin, EndMax,
+               Travel, Handling, Wait, Pass)
+RECORD Order(Id, From, To, Regular, Collection, Release, PickMin, PickMax,
+             DropMin, DropMax, Penalty, Travel, Handling, ParentId=null)
+    RequestId := ParentId if present, otherwise Id
+RECORD Leg(Key, Order, From, To, Home, Index, Mode)
+    Order is the package ID. Key = Order + "/" + Index, starting at index 0.
+    A leg identifies an uninterrupted portion of the journey. Its vehicle is chosen later.
+
+RECORD Case
+    Depot, Horizon, Handling, Transfer, Pre, Period, Delay, EtaK, EtaR, LiteralTransferWindow
+    MaxPaths, MaxStates, MaxRounds, MaxNodes, Seconds
+    Stops[Id], Sites[Id], Fleet[Id], Orders[Id], Segments[Leg.Key]
+    # After Cargo.Parse, Orders has one entry per eligible box, keyed by box ID.
+    # Boxes from the same original order share RequestId.
+    Times[Mode, origin site, destination site] in integer minutes
+
+PROCEDURE Case.Travel(mode, a, b)
+    IF a = b THEN return 0
+    return Times[mode, a, b] if present, otherwise -1
+
+PROCEDURE Case.Legs(orderId)
+    return all Segments with Order = orderId sorted by increasing Index
+
+PROCEDURE Transition.Segment(key, offset)
+    fields := split key at "/"                 # box ID / sending index / stop / midpoint
+    REQUIRE exactly four fields
+    i := checked integer addition of parseInteger(fields[1]) and offset
+    return fields[0] + "/" + i
+
+PROCEDURE Transition.Sender(key)
+    return Transition.Segment(key, 0)
+
+PROCEDURE Transition.Receiver(key)
+    return Transition.Segment(key, 1)
+
+RECORD Graph
+    Data = Case, Layers[owner ID], optional checkTime callback
+    Vehicles = layers with IsVehicle
+    Packages = layers with IsVehicle false
+    Legs = segments in Data whose Order has a layer in this graph
+
+RECORD Layer
+    Id, IsVehicle, optional checkTime callback
+    Edges in insertion order, ById[edge ID], Out[tail vertex] in insertion order
+    S and T are local to this layer. All possible departure times share S.
+    All completion times share T. Other vertices include state and minute.
+
+RECORD Edge
+    Id, Owner, From, To, Start, End, Family, Cost
+    Resource     physical action common to compatible layers
+    Leg          package leg occupying that resource
+    Mark         leg whose vehicle starts custody on this action
+    Send         handover key for the sending side
+    Receive      handover key for the receiving side
+    OperationOrder   box ID on a loading or unloading action for that box
+    PassPoint        load/RequestId/site or unload/RequestId/site on family 8 or 10 only
+    TransferStart    start of the entire terminal exchange, otherwise null
+    HandlingStart    start of the shared loading or unloading operation, otherwise null
+    CommitTime := first nonnull of HandlingStart, TransferStart, Start
+    TransferControl := TransferStart exists AND Start = End AND Send and Receive are null
+    HandlingMember := Family in {5, 6} AND (HandlingStart is null OR OperationOrder exists)
+    HandlingControl := HandlingStart exists AND Start = End AND Resource and Mark are null
+    Unloads := Family = 6 AND HandlingMember
+    IsTravelBetweenSites := Family = 4 AND End > Start
+    Idle := Family = 3
+    Connector := Family <= 3
+
+PROCEDURE Graph.Add(id)
+    layer := new empty Layer(id, id in Data.Fleet, checkTime)
+    insert layer into Layers under the unique key id
+    return layer
+
+PROCEDURE Layer.Add(from, to, t, end, family, cost, resource=null, leg=null,
+                    mark=null, send=null, receive=null)
+    IF size(Edges) mod 256 = 0 THEN call checkTime if supplied
+    REQUIRE t <= end, from != to, from != "T", to != "S"
+    REQUIRE finite cost >= 0 and 1 <= family <= (13 if IsVehicle else 15)
+    id := join with "|" the ordered fields
+          [Id, from, to, t, end, family, resource, leg, mark, send, receive]
+          using an empty field for each null
+    IF id in ById
+        REQUIRE ById[id].Cost = cost
+        return ById[id]
+    e := new Edge with Owner = this layer's Id, edge Id = id and the given action fields
+    append e to Edges and to Out[from], creating the outgoing list as needed
+    ById[id] := e
+    return e
+
+PROCEDURE Layer.Trim()
+    incoming := group Edges by To
+    LOCAL Reach(first, reverse)
+        seen := {first}
+        queue := [first]
+        WHILE queue is nonempty
+            IF size(seen) mod 256 = 0 THEN call checkTime if supplied
+            u := dequeue front
+            options := incoming[u] if reverse else Out[u], default empty
+            FOR each e in options
+                v := e.From if reverse else e.To
+                IF v newly inserted into seen THEN enqueue v
+        return seen
+    forward := Reach("S", false)
+    backward := Reach("T", true)
+    keep each e in Edges with e.From in forward AND e.To in backward
+    rebuild ById and Out from surviving objects in their original order
+    # Reachability is local to one layer. It leaves joint service and duty checks to later steps.
+
+RECORD Route
+    Layer, Owner = Layer.Id, Key, ordered Edges, Cost, Idle = Edges[0].Idle
+    Ids, Marks, Resources, Sends, Receives are distinct sets
+    Load[leg key] is the set of occupied resource keys on that package leg
+
+PROCEDURE Route.Route(layer, path)
+    Layer := layer
+    Edges := materialize path in order
+    visited := {"S"}
+    last := null
+    initialize empty Ids, Marks, Resources, Sends, Receives and Load
+    FOR each e in Edges
+        REQUIRE layer.ById[e.Id] exists and is the same object as e
+        REQUIRE e.From = ("S" if last is null else last.To)
+        REQUIRE last is null OR e.Start = last.End
+        REQUIRE e.To newly added to visited and e.Id newly added to Ids
+        FOR each (value, set) in [(e.Mark, Marks), (e.Resource, Resources),
+                                  (e.Send, Sends), (e.Receive, Receives)]
+            IF value is present THEN REQUIRE value newly added to set
+        IF e.Leg and e.Resource are both present THEN insert e.Resource into Load[e.Leg]
+        last := e
+    REQUIRE last exists and last.To = "T"
+    Cost := sum of e.Cost over Edges
+    REQUIRE Cost is finite
+    Key := join the ordered edge IDs with ";"
+    return the route
+
+    # Branches and history refer to edge IDs. To reuse an old path in a rebuilt layer,
+    # resolve each old ID in the current ById and construct a route from those objects.
+    # Execution.ValidRoute and Execution.Validate check local and joint feasibility.
+    # A family 3 path means idle for a vehicle and a penalized refusal for a package.
+
+# Shared search and dispatch records
+RECORD Decision(Owner, Id, Use)
+    Decision.Accepts(r) := r.Owner != Owner OR (Id in r.Ids) = Use
+
+ENUM Form = {P2, P3, Integer}
+RECORD Solution
+    Optimal, Feasible, FractionalProducts, Status, Objective initially NaN
+    Values[Route] holds the incumbent route choices if available
+    Matrix[Route] and Written[Route] hold audited scores for an optimal LP
+    Prices holds the dual snapshot for an optimal operational P3
+
+RECORD Pricing
+    Choice[owner], Service[kind, id], Products[unit, resource] = (Gamma, Alpha)
+
+RECORD EpochResult
+    Plan initially null, Pool and Notes initially empty, Limited initially false
+    Objective initially positive infinity
+
+RECORD Dispatch
+    Plan initially empty, numeric fields initially zero
+    Failed, Applied, Limited, Unseen, Pending, Regular, Instant
+    Objective, Penalties, TotalGeneralizedCost
+    Average := null if Regular + Instant = 0 else TotalGeneralizedCost / (Regular + Instant)

@@ -1,0 +1,203 @@
+PURPOSE Guide vehicle pricing and search a vehicle or package layer for feasible paths.
+INPUT Layer, history, branch decisions, limits, optional support requests and edge weights.
+OUTPUT Complete non-idle routes, a truncation flag and the vehicle scoring rules for P3.
+SOURCE src/Pricing.cs Pricing.EdgeCost
+SOURCE src/RouteMaster.cs RouteMaster.Written32
+SOURCE src/RouteMaster.cs Builder.AuditPricing
+SOURCE src/Paths.cs Paths.TailCosts
+SOURCE src/Paths.cs Paths.Enumerate
+SOURCE src/Execution.cs Execution.InventoryChange
+SOURCE src/Execution.cs Execution.ValidRoute
+EQUATIONS (25)-(28), (32)-(36) and the shared path search for (38)-(40).
+
+PROCEDURE Pricing.EdgeCost(data, layer, printed = false)
+    # Vehicle case. See SubProblemGeneratorPas.pseudo for the package case.
+    IF printed THEN fail because (32) needs the vehicle route's own rows
+    choice := Pricing.Finite(Choice[layer.Id])
+    # Event(kind, id) reads a finite service dual or zero for an absent row.
+    RETURN the following weight function for each edge e
+        require e.Owner = layer.Id
+        w := Pricing.Finite(data.EtaK * e.Cost)
+        IF e.From = S THEN w := w - choice
+        IF e.Mark exists THEN w := w - Event("leg", e.Mark)
+        IF e.Send exists THEN w := w - Event("send", e.Send)
+        IF e.Receive exists THEN w := w - Event("receive", e.Receive)
+        IF e.HandlingMember THEN w := w - Event("handling", e.Resource)
+        RETURN Pricing.Finite(w)
+    # Each midpoint selection contributes one request's cost and event prices.
+    # Shared timed halves and zero-time control links have no request incidence.
+    # A new vehicle route lacks its own product and capacity rows in the base LP.
+    # This shared score guides search. No other route can supply its missing duals.
+
+PROCEDURE RouteMaster.Written32(weightedCost, ownership, beta, alpha, capacityCredit)
+    RETURN weightedCost - ownership - beta + alpha - capacityCredit
+
+PROCEDURE Builder.AuditPricing(result)
+    # Vehicle terms in one optimal operational P3, including the fixed probe.
+    FOR EACH vehicle route l in this LP
+        c := data.EtaK * l.Cost
+        k := l.Owner
+        rows := all products (l,u,a) for marked legs u and resources a in Phi[u]
+        onPath := rows where b[l,a] = 1, meaning a belongs to l.Resources
+        credit := sum of data.Fleet[k].Capacity * Pi(cap[l,a]) over capacity rows
+                  for l with b[l,a] = 1, once per distinct physical resource a
+        written := RouteMaster.Written32(c, 0 if l.Idle else Choice[k],
+                      sum of beta over onPath, sum of alpha over onPath, credit)
+        beta := sum of beta over rows
+        alpha := sum of alpha over rows
+        rebuilt := c - Choice[k] - beta + alpha - credit
+        Builder.AuditColumn(result, l, rebuilt, written)    # GeneratingMasterProblem.pseudo
+        # The x[l] coefficients in (26) and (27) are +d[l,u] and -d[l,u].
+        # Thus a marked leg contributes even for b[l,a] = 0 in the matrix.
+        # The dispatch indicator in (32) drops the choice dual for an idle route.
+        # AuditColumn subtracts vehicle service duals in event order.
+        shared := sum of Pricing.EdgeCost(data, l.Layer, false)(e) for e in l.Edges
+        check shared - beta + alpha - credit against result.Matrix[l]
+
+PROCEDURE Paths.TailCosts(edges, weight, required, checkTime)
+    # Poll the optional clock every 256 edge visits, including the initial visit.
+    incoming := edges grouped by destination
+    count[v] := number of outgoing edges for every endpoint v, including parallel edges
+    queue := all v with count[v] = 0
+    dist := map containing only T mapped to (Required=0, Cost=0)
+    seen := 0
+    WHILE queue is nonempty
+        v := dequeue front
+        seen := seen + 1
+        FOR EACH edge e from u to v in incoming[v]
+            IF dist contains v
+                hits := dist[v].Required + indicator(e.Id in required)
+                candidate := Pricing.Finite(dist[v].Cost + weight(e))
+                IF u absent OR hits > dist[u].Required OR
+                   (hits = dist[u].Required AND candidate < dist[u].Cost)
+                    dist[u] := (Required=hits, Cost=candidate)
+            count[u] := count[u] - 1
+            IF count[u] = 0 THEN enqueue u
+    IF seen differs from number of endpoints THEN fail on a cycle in this layer
+    RETURN dist
+    # A path on the DAG can use a required edge at most once. Maximize the
+    # count first, then minimize cost for that count, including negative weights.
+
+PROCEDURE Paths.Enumerate(c, layer, history, branches, limit, OUT truncated,
+                          package = null, leg = null, checkTime = null, dedicated = false,
+                          existing = null, companion = null, other = null, weight = null, carrier = null)
+    call checkTime if supplied
+    result := empty list
+    truncated := false
+    required := IDs of use decisions in branches for layer.Id
+    forbidden := IDs of exclusion decisions in branches for layer.Id
+    IF carrier exists
+        marked := legs of layer.Id whose keys belong to carrier.Marks
+        require a package layer and at least one such leg
+    available := empty list
+    FOR EACH edge e in layer.Edges
+        IF history.Requires(e) THEN add e.Id to required
+        IF e.Idle OR NOT history.Allows(e) OR e.Id in forbidden THEN CONTINUE
+        IF carrier exists
+            IF e.Leg in carrier.Marks AND e.Resource exists AND e.Resource outside carrier.Resources
+                CONTINUE
+            IF e.Send exists AND Transition.Sender(e.Send) in carrier.Marks AND e.Send outside carrier.Sends
+                CONTINUE
+            IF e.Receive exists AND Transition.Receiver(e.Receive) in carrier.Marks AND e.Receive outside carrier.Receives
+                CONTINUE
+        append e to available
+    # Paths.Domain handles direct idle and refusal connectors separately.
+    IF dedicated AND package exists
+        FOR EACH e in available
+            mark := e.Mark, falling back to Transition.Sender(e.Send) if a send exists
+            order := e.OperationOrder, falling back to c.Segments[mark].Order if mark exists
+            IF order exists AND order differs from package.Owner AND NOT history.Accepted(order)
+               AND e.Id outside required THEN remove e from available
+    IF required includes an ID absent from available THEN RETURN result
+
+    FOR EACH non-null request (p, u) in [(package, leg), (companion, other)]
+        give := the optional key in p.Sends with Transition.Sender(key) = u.Key
+        take := the optional key in p.Receives with Transition.Receiver(key) = u.Key
+        form separate tests on an edge e for each requested action
+            e.Resource = a for each a in p.Load[u.Key] if present
+            e.Mark = u.Key
+            e.Send = give if give exists
+            e.Receive = take if take exists
+        FOR EACH test
+            choices := edges in available passing this test
+            IF choices is empty THEN RETURN result
+            IF choices has one edge THEN add its ID to required
+        # Paths.Supports verifies all requests at the sink, including ambiguous matches.
+
+    mandatory := edges in layer.ById for required, sorted by Start
+    until := 0
+    FOR EACH e in mandatory with e.End > e.Start
+        IF e.Start < until THEN RETURN result
+        until := e.End
+    IF weight is null THEN use e.Cost as weight(e)
+    suffix := Paths.TailCosts(available, weight, required, checkTime)
+    IF S absent from suffix OR suffix[S].Required != size(required) THEN RETURN result
+    outgoing := available edges e with e.To in suffix and
+        suffix[e.To].Required + indicator(e.Id in required) = suffix[e.From].Required,
+        grouped by origin
+    # Retain all continuations meeting the count, including higher-cost ones.
+    # This also rules out skipping a mandatory choice at a shared midpoint.
+    open := a queue ordered by lowest Bound, then greatest Depth, then earliest Sequence
+    insert a root label at S with no edge or parent and all numeric fields zero
+    states := 0
+    next := 0
+    WHILE open is nonempty AND size(result) < limit AND states < c.MaxStates
+        IF states is a multiple of 64 THEN call checkTime if supplied
+        here := remove first label from open
+        states := states + 1
+        path := collect edges from here back to the root through Parent, then reverse
+        IF here ends at T
+            r := Route(layer, path) using original edge identities and physical costs
+            IF existing is supplied AND existing contains r.Key THEN CONTINUE
+            IF required is not a subset of r.Ids THEN CONTINUE
+            IF NOT history.Accepts(r) OR NOT Execution.ValidRoute(c, r) THEN CONTINUE
+            IF carrier exists AND any u in marked fails Paths.Supports(carrier, r, u) THEN CONTINUE
+            IF any request (p, u) fails Paths.Supports(r, p, u) THEN CONTINUE
+            append r to result
+            CONTINUE
+        FOR EACH e in outgoing at the current node, starting at S for the root
+            duty := here.Duty + e.End - e.Start
+            aboard := 0
+            IF layer.IsVehicle
+                v := c.Fleet[layer.Id]
+                IF duty > v.Duty THEN CONTINUE
+                aboard := here.Aboard + Execution.InventoryChange(e)
+                IF aboard < 0 OR aboard > v.Capacity THEN CONTINUE
+            IF e.Mark exists and already occurs in path THEN CONTINUE
+            IF layer.IsVehicle AND e.Send exists
+                u := Transition.Sender(e.Send)
+                IF path lacks the mark for u OR has already sent u THEN CONTINUE
+            IF layer.IsVehicle AND e.Unloads
+                IF path lacks the mark for the last leg of e.OperationOrder
+                   OR has already unloaded e.OperationOrder THEN CONTINUE
+            IF e.Resource exists and already occurs in path THEN CONTINUE
+            IF e.PassPoint exists AND that point occurs in path after the most recent
+               IsTravelBetweenSites edge (or anywhere if none) THEN CONTINUE
+            cost := Pricing.Finite(here.Cost + weight(e))
+            next := checked increment of next
+            insert label with edge e, parent here, depth here.Depth + 1, duty, aboard,
+                cost, sequence next and bound Pricing.Finite(cost + suffix[e.To].Cost)
+    truncated := open is nonempty
+    RETURN result
+    # Poll checkTime every 256 edge visits across layer and successor scans,
+    # starting with the first visit, and once for each requested resource.
+    # A mandatory zero-duration action still needs its exact ID at the sink.
+
+PROCEDURE Execution.InventoryChange(e)
+    RETURN indicator(e.Mark exists) - indicator(e.Send exists) - indicator(e.Unloads)
+    # All sends precede receipts at the same instant, so legal full-load
+    # exchanges never require spare capacity solely for the bookkeeping order.
+
+PROCEDURE Execution.ValidRoute(c, r)
+    # Vehicle checks at completion. Package checks appear in SubProblemGeneratorPas.pseudo.
+    IF r.Idle THEN RETURN r has exactly one edge
+    require a family 1 start, a family 2 finish and at least one intervening action
+    require no repeated nonnull PassPoint before travel between distinct sites resets the set
+    require total duration within duty, all inventory prefixes in [0, capacity] and final stock 0
+    require distinct delivered last legs, all marked
+    require distinct sending legs and distinct receiving legs, all marked
+    FOR EACH mark in r.Marks
+        require its leg matches the vehicle mode and home
+        require a receive exactly for a noninitial leg and a send exactly for a nonfinal leg
+        require the CommitTime of its send or final unloading to be at or after the marked boarding edge ends
+    RETURN true if all checks pass, false otherwise

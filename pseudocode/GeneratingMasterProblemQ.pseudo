@@ -1,0 +1,87 @@
+PURPOSE Compare static P1, quadratic P2, relaxed P3 and integer P3 on the same case.
+INPUT Solver environment, parsed case and literal flag chosen by the static command.
+OUTPUT Comparison log and consistency checks, with an error for any unresolved static solve.
+SOURCE src/App.cs App.Compare
+SOURCE src/RouteMaster.cs RouteMaster.QuadraticCapacity
+SOURCE src/Search.cs Search.Run
+EQUATIONS (5)-(31)
+
+# --compare uses the operational leg products and service equalities.
+# --diagnose-products sets literal = true to isolate whole-order factors.
+# The same graph construction, release dates and configured windows apply.
+# Both modes are offline. The rolling --run path is described separately below.
+
+PROCEDURE RouteMaster.QuadraticCapacity(coefficient, selected, load)
+    RETURN coefficient * selected - load * selected
+
+    # In Form.P2, selected = x[l] and coefficient = Cp[l] * b[l,a].
+    # Each marked unit u with d[l,u] = 1 contributes U[u,a] to load.
+    # (21) in the solver's orientation is
+    #     Cp[l] * b[l,a] * x[l] - x[l] * sum(d[l,u] * U[u,a] over u) >= 0.
+    # Both factors use binary route decisions. There is no W in P2.
+    # A missing package factor is identically zero for this pool. A present
+    # factor still enters the row when b[l,a] = 0. See Builder.AddCoupling
+    # in GeneratingMasterProblem.pseudo for the common row construction.
+
+PROCEDURE App.Compare(env, c, literal)
+    log := Console.WriteLine
+    Report the static mode and the choice of whole-order or leg factors.
+    IF literal
+        Warn that the diagnostic omits service links and uses idle vehicle ties in P1.
+    graph := Network.Build(c, c.Orders.Keys)
+    history := new History(empty plan, 0)
+    routes := DirectModel.Solve(env, graph, history, literal, c.Seconds)
+    direct := Execution.Cost(c, routes)
+    domain := Paths.Domain(graph, history, empty branches, empty inherited routes, out clipped)
+    represented := every route key in routes occurs in domain
+    nW := Planning.Products(graph, domain, literal)
+    Report nW, 3 * nW product rows and at most nW capacity rows for P3.
+    Report direct, represented, clipped and size(domain).
+    # P1 uses the graph. The three route solves below share the independently
+    # generated finite domain. Each static solve has its own c.Seconds budget.
+
+    LOCAL Solve(form)
+        sol := RouteMaster.Solve(env, graph, domain, form, literal, null, c.Seconds)
+        IF not sol.Optimal THEN fail with form and sol.Status
+        Report form and sol.Objective as a restricted objective.
+        IF form = Form.P3
+            # Audit only these existing LP columns, including bound-active ones.
+            # No column is fixed for a probe or added in this comparison.
+            Search.Proposals(domain, sol, log)
+        ELSE IF not literal
+            plan := all routes r with sol.Values[r] > 0.5
+            Execution.Validate(graph, history, plan)
+            Require Search.Close(sol.Objective, Execution.Cost(c, plan)).
+        RETURN sol.Objective
+
+    p2 := Solve(Form.P2)             # binary x and quadratic capacity (21)
+    lp := Solve(Form.P3)             # continuous x and W, rows (25)-(28)
+    integer := Solve(Form.Integer)   # binary x and W, the same linear rows
+    Require Search.Close(p2, integer).
+    Require lp <= integer or Search.Close(lp, integer).
+    IF literal
+        # All vehicles may idle at zero cost. Each package can therefore
+        # choose its own cheapest column without a physical service link.
+        floor := sum over package owners r of
+                 c.EtaR * min(q.Cost for q in domain with q.Owner = r)
+        Report floor.
+        Require Search.Close(integer, floor) and Search.Close(lp, floor).
+
+    IF not literal and not clipped and not represented
+        Fail because the untruncated domain omitted a direct path.
+    IF not Search.Close(direct, integer)
+        IF represented or direct > integer or not clipped
+            Fail with an arc versus route discrepancy.
+        Report different path domains. Check search limits and route admissibility before comparing costs.
+    # No static plan is sent to the epoch controller.
+
+PROCEDURE Search.Run(graph, history, seed, seconds, log, solvePool)
+    # Integer recovery at one rolling node. See Program.pseudo for the controller.
+    # Here literal = false throughout. Form.P3 drives the restricted LP, probes
+    # and release trials. The rolling loop never solves P1 or Form.P2.
+    TryInteger(pool, "priced integer")
+    IF size(pool) < size(domain) THEN TryInteger(domain, "complementary integer")
+    # Each trial solves Form.Integer with the remaining budget. Use an incumbent
+    # only at OPTIMAL or TIME_LIMIT. Select values above 0.5, call Execution.Validate
+    # and check the recomputed cost before retaining a plan. At TIME_LIMIT end
+    # further trials and record the limit. Each optimum applies only to its pool.

@@ -1,0 +1,48 @@
+PURPOSE Branch on fractional use of a vehicle or package action in the retained P3 LP.
+INPUT Current node, optimal restricted LP, child seed routes, FIFO queue and epoch result.
+OUTPUT Two queued children, an unresolved fractionality note, or a restricted integrality log.
+SOURCE src/Search.cs Search.Fractional
+SOURCE src/Search.cs Search.Run
+SOURCE src/Paths.cs Decision.Accepts
+
+PROCEDURE Search.Fractional(lp, branches)
+    used := set of decision.Id for every decision in branches
+    weight := empty map with default 0
+    owner := empty map
+    FOR EACH (route, x) in lp.Values
+        FOR EACH edge in route.Edges
+            IF edge.Connector OR edge.TransferControl OR edge.HandlingControl OR edge.Id in used THEN CONTINUE
+            owner[edge.Id] := route.Owner
+            weight[edge.Id] := weight[edge.Id] + x
+    # Action IDs include the owner, times and phases. Families 1 through 3 are connectors.
+    # Branch on timed actions or individual boxes, skipping auxiliary links.
+    keys := all id with Search.Tol < weight[id] < 1 - Search.Tol
+    IF keys is empty THEN RETURN null
+    id := first key ordered by abs(weight[key] - 0.5), then by key in ordinal order
+    RETURN Decision(owner[id], id, false)
+
+PROCEDURE Search.Run(graph, history, seed, seconds, log, solvePool)
+    # Child creation after the integer attempts in Program.pseudo.
+    # lp is the last retained P3 solution. childPool contains the priced pool
+    # and routes in validated integer plans recovered at this node.
+    branch := Search.Fractional(lp, node.Branches)
+    IF branch is present
+        FOR use IN [false, true] in this order
+            decisions := copy of node.Branches
+            append Decision(branch.Owner, branch.Id, use) to decisions
+            enqueue Node(Seed = new list from childPool, Branches = decisions) at tail of open
+    ELSE IF any x in lp.Values satisfies Search.Tol < x < 1 - Search.Tol
+        append node label and "fractional without an available original arc" to result.Notes
+    ELSE IF lp.FractionalProducts
+        append node label and "fractional W without an available original arc" to result.Notes
+    ELSE
+        log the node label and "integral restricted choice only"
+    # Search.Tol = 1e-6. A restricted LP objective supplies no global pruning bound.
+
+PROCEDURE Decision.Accepts(r)
+    RETURN r.Owner differs from Owner OR ((Id in r.Ids) equals Use)
+
+    # Paths.Domain filters rebound seed routes, idle choices and new paths when
+    # the child is processed. Every decision must accept each retained route.
+    # Paths.Enumerate also requires or forbids matching action IDs during each
+    # path search, including pricing and support. Other owners are unaffected.

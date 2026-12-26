@@ -1,0 +1,17 @@
+# Implementation and algorithm coverage
+
+The [LT–ADR project](../src/LtAdr.csproj) contains the research program. The [pseudocode](../pseudocode/README.md) describes the same program, including the distinction between rolling operation and static diagnostics. The table identifies the corresponding responsibilities. See the [equation map](PAPER_MAP.md) for all 40 numbered rows.
+
+| Stage | Current C# behavior | Related procedures |
+| --- | --- | --- |
+| Input and eligibility | [Input](../src/Input.cs) validates the case. [Cargo](../src/Cargo.cs) applies explicit split and rejection decisions before network construction. | [Input](../pseudocode/Input.pseudo), [data structures](../pseudocode/DataStructures.pseudo) |
+| Preflight and graph | [Planning](../src/Planning.cs) estimates scale before graph construction. [Network](../src/Network.cs) creates visible layers, directed movement, operation phases and terminal transfers. | [Network](../pseudocode/RoadNetwork.pseudo), [arc families](../specs/NETWORK_RULES.md) |
+| Arc model | [DirectModel](../src/DirectModel.cs) constructs P1 for static comparison, checks for cycles and extracts complete routes. | [Arc model](../pseudocode/ArcModel.pseudo) |
+| Route pool | [Domain](../src/Domain.cs) identifies complete paths and their resources. [Paths](../src/Paths.cs) filters and rebinds inherited routes, adds allowed idle and refusal choices and seeks matching vehicle and package paths in both directions. | [Initialization](../pseudocode/Program.pseudo), [coefficient extraction](../pseudocode/A_B_generator.pseudo) |
+| Restricted master | [RouteMaster](../src/RouteMaster.cs) implements quadratic P2, continuous P3 and its binary restriction. Service equalities and leg products link choices. Integer service is independently validated before dispatch. Fractional solutions need not have executable carriers. | [Master](../pseudocode/GeneratingMasterProblem.pseudo), [P2 and static comparisons](../pseudocode/GeneratingMasterProblemQ.pseudo) |
+| Pricing | [Pricing](../src/Pricing.cs) supplies edge costs from optimal LP duals. [Paths](../src/Paths.cs) seeks complete paths. The master verifies matrix reduced costs on a fixed-candidate probe. | [Vehicle](../pseudocode/SubProblemGeneratorVeh.pseudo), [package](../pseudocode/SubProblemGeneratorPas.pseudo), [pricing coordinator](../pseudocode/GeneratingSubProblem.pseudo) |
+| Search and recovery | [Search](../src/Search.cs) releases proposals, compares restricted objectives, branches on aggregate action use and reports limits. | [Controller](../pseudocode/Program.pseudo), [branching](../pseudocode/Branching.pseudo) |
+| Rolling decisions | [Epochs](../src/Epochs.cs) determines visibility from release times. [Execution](../src/Execution.cs) preserves started work and validates each replacement before it becomes active. | [Order eligibility](../pseudocode/OrderManager.pseudo), [commitments](../pseudocode/DynConstrGenerater.pseudo), [updates](../pseudocode/DynamicUpdate.pseudo) |
+| Reporting | The controller reports rolling decisions and aggregate service and cost. Each command reads one input file. | [Results](../pseudocode/Results.pseudo), [mode selection](../pseudocode/BatchDrivers.pseudo) |
+
+The [model](MODEL.md) gives the product rows, dual signs and operational constraints. The [build guide](BUILD.md#validation-scope) describes the scope of the managed tests and the limits of solver verification.

@@ -1,0 +1,72 @@
+PURPOSE Search for a physically valid integer plan at one decision epoch.
+INPUT Current graph, history, previous seed, remaining-time function, log and restricted solver.
+OUTPUT EpochResult with best validated Plan (possibly absent), Objective, Pool, Notes and Limited.
+SOURCE src/Search.cs Search.Solve
+SOURCE src/Search.cs Search.Run
+SOURCE src/Search.cs Search.Binary
+SOURCE src/Search.cs Search.Close
+EQUATIONS (22)–(40) with bounded path generation and integer recovery
+
+PROCEDURE Search.Solve(env, graph, history, seed, seconds, log)
+    Bind solvePool(pool, form, fixedZero, budget) to RouteMaster.Solve with
+        env, graph, the given pool and form, literal = false, fixedZero, budget and log.
+    RETURN Search.Run(graph, history, seed, seconds, log, solvePool).
+
+PROCEDURE Search.Binary(value)
+    RETURN -1e-6 <= value <= 1e-6 OR 1 - 1e-6 <= value <= 1 + 1e-6.
+
+PROCEDURE Search.Close(a, b)
+    REQUIRE both finite for a match.
+    RETURN abs(a - b) <= 1e-6 + 1e-9 * max(abs(a), abs(b)).
+
+PROCEDURE Search.Run(graph, history, seed, seconds, log, solvePool)
+    Set best Plan absent, Objective +infinity, Notes empty and known an empty map by route key.
+    reserve := max(0, 0.25 * seconds())
+    Start FIFO queue with (no decisions, seed). Set visited := 0.
+    For pricing calls only, deduct reserve from seconds() until a plan is found.
+
+    LOCAL Optimize(pool, form, fixedZero = none, pricing = false)
+        Fail on exhausted applicable time. Call solvePool with remaining budget.
+        Reject an optimal result without a feasible solution and any nonfinite feasible objective.
+        For TIME_LIMIT outside pricing, raise timeout unless this is a feasible integer solve.
+        RETURN the solver answer. Pricing handles its own TIME_LIMIT locally.
+
+    TRY
+        WHILE queue nonempty and visited < MaxNodes
+            Dequeue node, increment visited.
+            nodeLog := log with the current node number prefixed to each message
+            domain := Paths.Domain(graph, history, node.Branches, node.Seed, OUT truncated, CheckTime, nodeLog)
+            CheckTime raises timeout if seconds() <= 0. If truncated, add a note.
+            Initialize pool with idle choices and surviving seed keys in domain.
+            lp := Optimize(pool, P3)
+            IF lp is infeasible and pool is smaller than domain
+                nodeLog("restricted feasibility repair")
+                Replace pool with domain and retry the P3 LP once.
+            IF lp is not optimal, record its status and continue to the next node.
+
+            Run the pricing rounds in GeneratingSubProblem on this node.
+            Use the last accepted pool and LP, including on a pricing timeout.
+            Save pool in known by key. Initialize childPool with pool.
+
+            LOCAL TryInteger(choices, phase)
+                integer := Optimize(choices, Integer)
+                Log phase, size, status, incumbent flag and objective.
+                Display the objective as N/A when there is no incumbent.
+                Record nonoptimal status in Notes.
+                RETURN unless feasible with status optimal or TIME_LIMIT.
+                plan := choices with value > 0.5
+                Execution.Validate(graph, history, plan)                       [Results]
+                value := Execution.Cost(graph.Data, plan)
+                Reject a mismatch with integer.Objective using Search.Close.
+                Insert these routes into known by key and into childPool.
+                IF value < Objective, replace Plan and Objective together.
+                IF time-limited, raise timeout after saving this incumbent.
+
+            TryInteger(pool, priced integer)
+            IF pool is smaller than domain, TryInteger(domain, complementary integer).
+            Apply Search.Fractional and the child rules in Branching to lp and childPool.
+            No global pruning bound is inferred from this restricted LP.
+    ON TIMEOUT, record the unfinished search in Notes.
+    Record the number of pending nodes if any. Set Limited iff Notes is nonempty.
+    RETURN Plan, Objective, Pool = values of known, Notes and Limited.
+    Other exceptions propagate to the epoch controller. A seed is never an incumbent by itself.

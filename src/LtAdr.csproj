@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputType>Exe</OutputType>
+    <LangVersion>latest</LangVersion>
+    <DefineConstants>$(DefineConstants);LTADR_STANDALONE</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="App.cs;Domain.cs;Input.cs;Cargo.cs;Network.cs;DirectModel.cs;Execution.cs;RouteMaster.cs;Paths.cs;Search.cs;Epochs.cs;Pricing.cs;Planning.cs" />
+    <Reference Include="System.Numerics" />
+    <Reference Include="Gurobi110.NET">
+      <HintPath>$(GurobiAssembly)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="ValidateAssembly" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(GurobiAssembly)')" Text="Supply the absolute path to Gurobi110.NET.dll in GurobiAssembly." />
+  </Target>
+</Project>

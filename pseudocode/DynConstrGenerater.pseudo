@@ -1,0 +1,52 @@
+PURPOSE Bind committed physical actions and accepted service to the next full-horizon graph.
+INPUT Previously applied plan, implementation cut, rebuilt layers and candidate routes.
+OUTPUT History with action filters and required IDs, or a failed consistency check.
+SOURCE src/Execution.cs History.History
+SOURCE src/Execution.cs History.Accepted
+SOURCE src/Execution.cs History.Requires
+SOURCE src/Execution.cs History.Allows
+SOURCE src/Execution.cs History.Accepts
+SOURCE src/Execution.cs History.CheckGraph
+
+PROCEDURE History.History(oldPlan, implementationTime)
+    cut := implementationTime
+    Initialize accepted, required by owner and cost by action ID as empty.
+    FOR EACH nonidle route in oldPlan
+        IF it belongs to a package, add its box ID to accepted even before pickup.
+        past := empty set
+        FOR EACH action e in path order
+            Skip connectors and actions with e.CommitTime >= cut.
+            Add e.Id to past. This commits the entire action, including in-transit time.
+            # Both timed halves and all intermediate selections and links
+            # share the first half's start as their commitment time.
+        IF past is nonempty
+            required[route.Owner] := past
+            Store the previous cost for every action in past.
+
+PROCEDURE History.Accepted(order)
+    RETURN order in accepted.
+
+PROCEDURE History.Requires(e)
+    RETURN e.Id in required[e.Owner], treating absent sets as empty.
+
+PROCEDURE History.Allows(e)
+    IF e.Idle, return owner outside accepted and without required actions.
+    RETURN e.Connector or e.CommitTime >= cut or History.Requires(e).
+
+PROCEDURE History.Accepts(r)
+    REQUIRE History.Allows for every action in r.
+    REQUIRE all IDs in required[r.Owner] to occur in r.Ids.
+    RETURN whether both conditions hold.
+
+PROCEDURE History.CheckGraph(graph)
+    FOR EACH owner with required actions
+        Reject a missing layer, a missing committed ID or a changed cost for any committed ID.
+    Reject a missing package layer for any accepted box.
+    Freeze a road action to its physical destination. Vehicle standby commits one tick at a time.
+    After a customer operation, the departure state permits a new drive at the cutoff.
+    Loading or unloading commits the interval and every participating box at the
+    start of service, including its zero-time markers. A started handover locks its
+    full membership on both vehicles. A new request cannot join it at the midpoint.
+    Reject any attempt to extend a completed tour by inserting standby before the cutoff.
+    Paths.Domain rebinds previous paths by ID and tests route and branch feasibility again.
+    Required past actions remain in each chosen route and are charged once in its full cost.

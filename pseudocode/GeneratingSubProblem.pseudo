@@ -1,0 +1,148 @@
+PURPOSE Expand a node's finite route domain, probe missing columns and test LP releases.
+INPUT Current node, domain, pool, optimal operational P3 solution, epoch budget and solve callback.
+OUTPUT Retained pool and LP, expanded domain for integer recovery, diagnostics and limit notes.
+SOURCE src/Paths.cs Paths.Expand
+SOURCE src/Search.cs Search.Proposals
+SOURCE src/Search.cs Search.CompleteBundle
+SOURCE src/Search.cs Search.Close
+SOURCE src/Search.cs Search.Run
+EQUATIONS (22)-(31) for P3, (32)-(36) for vehicles and (37)-(40) for packages.
+
+PROCEDURE Paths.Expand(graph, history, branches, domain, prices, OUT truncated, checkTime, log)
+    routes := map each route.Key in domain to the original route object
+    known := snapshot of keys in routes
+    packages := empty list
+    truncated := false
+    FOR EACH layer in graph.Layers
+        passes := [false] for a vehicle, [true, false] for a package
+        FOR EACH printed in passes
+            call checkTime if supplied
+            weight := prices.EdgeCost(graph.Data, layer, printed)
+            found := Paths.Enumerate(graph.Data, layer, history, branches, 1, OUT partial,
+                                     checkTime = checkTime, existing = known, weight = weight)
+            guide := "vehicle-shared" for vehicles, otherwise "package-37" if printed
+                     or "package-matrix" for the operational package weights
+            IF found is empty
+                truncated := truncated OR partial
+                log layer.Id, guide and either "state limit" if partial or "no new path"
+                CONTINUE
+            r := first route in found
+            log layer.Id, guide and Pricing.Finite(sum of weight(e) over r.Edges)
+            IF routes already contains r.Key THEN CONTINUE
+            routes[r.Key] := r
+            IF layer is a package layer THEN append r to packages
+    # Both package passes exclude the same original keys. They can find the same path.
+    # Preserve each old object because solution maps index routes by reference.
+    # Also seek matching packages if only vehicle searches found new paths.
+    clipped := Paths.AddSupport(graph, history, branches, routes, packages, known, true, checkTime, log)
+    truncated := truncated OR clipped
+    call checkTime if supplied
+    RETURN routes.Values sorted by route.Key in ordinal order
+
+PROCEDURE Search.Proposals(missing, probe, log)
+    batch := empty set of routes
+    FOR EACH group of missing routes with the same Owner
+        written := route minimizing Pricing.Finite(probe.Written[r]), then r.Key in ordinal order
+        actual := route minimizing Pricing.Finite(probe.Matrix[r]), then r.Key in ordinal order
+        log the owner, equation (32) or (37), and both scores at each minimizer
+        IF probe.Written[written] < -Search.Tol THEN add written to batch
+        IF probe.Matrix[actual] < -Search.Tol THEN add actual to batch
+    RETURN batch
+    # Each owner proposes up to two distinct routes. The two minima may differ in sign.
+
+PROCEDURE Search.CompleteBundle(c, domain, batch, checkTime = null)
+    LOCAL IncludeCarriers(p)
+        FOR EACH leg u in c.Legs(p.Owner)
+            choices := all vehicle routes v in domain satisfying Paths.Supports(v, p, u)
+            FOR EACH vehicle owner represented in choices
+                call checkTime if supplied
+                among this owner's choices, keep domain order for ties
+                add the route with minimum physical Cost to batch
+                add the route with fewest Marks, breaking ties by minimum Cost, to batch
+    FOR EACH p in a snapshot of non-idle package routes in batch
+        IncludeCarriers(p)
+    vehicles := snapshot of vehicle routes in batch with at least one mark
+    IF vehicles is empty THEN RETURN
+    schedules := non-idle package routes in domain grouped by owner
+    FOR EACH v in vehicles
+        FOR EACH group marks of v's marked legs belonging to the same order
+            call checkTime if supplied
+            match := Paths.MatchingPackage(schedules[marks.order], v, marks)
+            IF match exists AND match outside batch
+                add match to batch
+                IncludeCarriers(match)
+    # The vehicle snapshot stays fixed. All support comes from this probe.
+    # Each column keeps its own selection variable, regardless of score.
+
+PROCEDURE Search.Close(a, b)
+    RETURN both values are finite AND
+           abs(a - b) <= Search.Tol + 1e-9 * max(abs(a), abs(b))
+
+PROCEDURE Search.Run(graph, history, seed, seconds, log, solvePool)
+    # Pricing loop in Program.pseudo, entered after a node has an optimal P3 LP.
+    # reserve was set once at search entry to max(0, 0.25 * seconds()).
+    # Search.Tol = 1e-6. truncated refers to this node's initial Paths.Domain search.
+    PricingBudget() := seconds() - (reserve if result.Plan is null else 0)
+    CheckPricing() raises TimeoutException("pricing reserve") if PricingBudget() <= 0
+    # Optimize with pricing = true uses the current PricingBudget() for each call.
+    # Initial enumeration, the base LP and integer solves use the remaining epoch budget.
+
+    FOR round := 0, 1, 2, ...
+        IF round >= c.MaxRounds
+            IF truncated OR size(pool) < size(domain) THEN record node note "pricing budget"
+            BREAK
+        TRY
+            CheckPricing()
+            require lp.Prices from the optimal operational LP
+            candidates := Paths.Expand(graph, history, node.Branches, domain, lp.Prices,
+                                       OUT clipped, CheckPricing, log with node and round)
+            IF clipped THEN record node and round note "bounded pricing search"
+            missing := set of routes in candidates absent from pool
+            IF missing is empty THEN BREAK
+
+            # Build the full candidate matrix, including all new vehicle W blocks and
+            # capacity rows. Set upper bounds of missing x to zero without extra rows.
+            probe := Optimize(candidates, Form.P3, fixedZero = missing, pricing = true)
+            IF probe.Status = TIME_LIMIT THEN raise TimeoutException("probe budget")
+            require probe.Optimal AND Search.Close(probe.Objective, lp.Objective)
+            # The probe supplies fresh duals and both audited scores for every missing
+            # route. The guide weights used in Expand belong to the previous LP.
+            batch := Search.Proposals(missing, probe, log)
+            proposed := size(batch)
+            Search.CompleteBundle(c, candidates, batch, CheckPricing)
+            complementary := proposed = 0
+            IF complementary
+                trial := copy of candidates
+            ELSE
+                trial := union of pool and batch preserving route identity
+
+            expanded := Optimize(trial, Form.P3, fixedZero = null, pricing = true)
+            IF expanded.Status = TIME_LIMIT THEN raise TimeoutException("release budget")
+            require expanded.Optimal
+            base := Pricing.Finite(lp.Objective)
+            released := Pricing.Finite(expanded.Objective)
+            require released <= base OR Search.Close(released, base)
+            minimum := min of probe.Matrix[r] over r in both trial and missing
+            gain := Pricing.Finite(base - released)
+            improved := gain > 0 AND NOT Search.Close(base, released)
+            probeImproved := released < probe.Objective AND NOT Search.Close(probe.Objective, released)
+            log node, round, proposed, complementary, size(candidates) - size(domain),
+                base, probe.Objective, released, minimum, gain, improved and probeImproved
+            IF minimum >= 0 AND probeImproved THEN fail on inconsistent reduced costs
+            # Compare the release directly with the LP that supplied the reduced costs.
+            # An omitted route and its W can be zero in the probe matrix. The probe
+            # dual bound holds when all released matrix costs are nonnegative.
+            # Several small negative values above -Search.Tol may still add up.
+
+            domain := candidates
+            IF complementary AND NOT improved THEN BREAK
+            pool := trial
+            lp := expanded
+        CATCH TimeoutException ex
+            record the node label, ex.Message and "retaining previous LP" in result.Notes
+            BREAK
+    # A proposal release is retained on a tie. A complementary tie keeps the larger
+    # domain for integer recovery and the previous LP for choosing a branch.
+    # A pricing timeout leaves pool, lp and domain at the last completed update.
+    # Failed consistency checks propagate to the caller. Exhausting this finite
+    # search supplies no certificate for paths outside the explored domain.

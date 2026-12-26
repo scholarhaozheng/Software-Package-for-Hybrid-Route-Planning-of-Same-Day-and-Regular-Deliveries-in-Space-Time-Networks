@@ -1,0 +1,42 @@
+PURPOSE Replan for all visible boxes and apply the validated plan and route pool together.
+INPUT Eligible case c, planner callback, logger and per-epoch wall-clock budget.
+OUTPUT Dispatch with last applied full schedule, epoch counters and day totals.
+SOURCE src/Epochs.cs Epochs.Times
+SOURCE src/Epochs.cs Epochs.Run
+
+PROCEDURE Epochs.Times(c)
+    YIELD -c.Pre.
+    FOR t FROM 0 in steps of c.Period while t < c.Horizon, yield t.
+
+PROCEDURE Epochs.Run(c, solve, log)
+    Start with empty plan and seed, no applied dispatch and all counters zero.
+    FOR EACH time in Epochs.Times(c)
+        last := time
+        Start a fresh stopwatch.
+        Seconds() := c.Seconds - min(1, 0.1 * c.Seconds) - elapsed seconds
+        cut := 0 if time < 0, otherwise min(time + c.Delay, c.Horizon)
+        visible := [o.Id for o in c.Orders.Values if o.Release <= time]    # includes earlier refusals
+        history := History.History(state.Plan, cut)                  [DynConstrGenerater]
+        Log time, cut and visible count.
+        TRY
+            graph := Network.Build(c, visible, fail if Seconds() <= 0)
+            history.CheckGraph(graph)
+            answer := solve(graph, history, copy of seed, Seconds, log)
+                In --run this invokes Search.Solve and the complete node loop in Program.
+            Log all search notes. Reject an absent integer plan.
+            Execution.Validate(graph, history, answer.Plan)
+            value := Execution.Cost(c, answer.Plan)
+            REQUIRE Search.Close(value, answer.Objective).
+            next := concatenate answer.Pool then answer.Plan and keep the last route per Key.
+            Reject if elapsed seconds >= c.Seconds before application.
+            Classify selected package refusals by Epochs.PickupStatus at cut.   [OrderManager]
+            Prepare the application log including cost, pool size, limit flag and window counts.
+            Replace state.Plan and seed together with a copy of answer.Plan and next.
+            Increment Applied. If answer.Limited, increment Limited.
+        ON EXCEPTION other than out of memory
+            Increment Failed. Log reason and whether there was a previous dispatch.
+            Keep both old plan and seed. Until first success, vehicles stay idle.
+            CONTINUE to the next epoch.
+        Emit application log.
+    Complete the final accounting in Results using state.Plan, c and last.
+    RETURN state. No static comparison plan enters this loop.

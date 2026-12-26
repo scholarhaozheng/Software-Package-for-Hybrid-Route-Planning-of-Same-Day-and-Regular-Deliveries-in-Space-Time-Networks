@@ -1,0 +1,93 @@
+PURPOSE Check physical execution independently of solver variables and account for the day.
+INPUT Graph, history, candidate routes or final dispatch and last decision time.
+OUTPUT Path verdict, validated integer plan or exception, weighted costs and service measures.
+SOURCE src/Execution.cs Execution.InventoryChange
+SOURCE src/Execution.cs Execution.ValidRoute
+SOURCE src/Execution.cs Execution.Operations
+SOURCE src/Execution.cs Execution.Validate
+SOURCE src/Execution.cs Execution.Cost
+SOURCE src/Epochs.cs Epochs.Run
+EQUATIONS (13), (17), (18), (22) and operational checks on generated paths
+
+PROCEDURE Execution.InventoryChange(e)
+    RETURN indicator(e.Mark present) - indicator(e.Send present) - indicator(e.Unloads).
+    All sends precede receipts at a shared midpoint without advancing time.
+    Check the incoming and outgoing stock of each window, even on adjacent handovers.
+
+PROCEDURE Execution.ValidRoute(c, r)
+    For an idle or refusal path, return whether it consists of one action.
+    REQUIRE first family 1 and last family 2.
+    passed := empty set
+    FOR EACH edge e in path order
+        IF e.IsTravelBetweenSites THEN clear passed
+        IF e.PassPoint exists
+            REQUIRE e.PassPoint absent from passed and insert it.
+    # Only phase I of each pass (8 or 10) records the operation.
+    # Waiting and zero-time changes at the same site preserve the set.
+    IF r belongs to a vehicle
+        Reject a connector-only pair. Require total duration <= this vehicle's Duty.
+        Start aboard at zero. Add Execution.InventoryChange after each action.
+        REQUIRE every prefix in [0, vehicle.Capacity] and final aboard = 0.
+        Map each Unloads edge to the last leg of its box.
+        REQUIRE distinct delivered legs, all marked on this path.
+        Map sends to sender legs and receives to receiver legs.
+        REQUIRE each mapping to have distinct legs and both sets to be subsets of Marks.
+        FOR EACH marked leg u
+            REQUIRE matching vehicle mode and home.
+            REQUIRE a receive iff u is noninitial and a send iff u is nonfinal.
+            Find the unique boarding action with Mark = u.
+            For a final leg, require the box's unloading CommitTime at or after boarding ends.
+            OTHERWISE require the sending window's CommitTime to be at or after boarding ends.
+    ELSE
+        REQUIRE identical send and receive key sets of size leg count minus one.
+        REQUIRE one HandlingMember for loading and one for unloading. Start at the first package leg.
+        FOR EACH action in order
+            IF tagged with a leg, require the current leg.
+            On send, require the current leg as sender and advance to an existing next leg.
+        REQUIRE the final leg reached.
+    RETURN true exactly when these checks pass. Route construction checks the path itself.
+
+PROCEDURE Execution.Operations(routes)
+    RETURN all HandlingMember resource IDs sorted in ordinal order, preserving multiplicity.
+
+PROCEDURE Execution.Validate(graph, history, plan)
+    history.CheckGraph(graph)
+    REQUIRE exactly one route per visible layer, with the current layer object,
+        history.Accepts(route) and Execution.ValidRoute(graph.Data, route).
+    vehicles := selected vehicle paths
+    packages := selected nonidle package paths
+    Index every vehicle mark by leg. Reject duplicate carriers for any leg.
+    REQUIRE the carrier keys to equal exactly the legs of packages.
+    Start empty counts by (physical vehicle ID, resource).
+    FOR EACH p in packages
+        FOR EACH handover key in p.Sends
+            REQUIRE distinct carriers of its sender and receiver legs.
+            REQUIRE that key in the sender's Sends and the receiver's Receives.
+        FOR EACH action of p with a resource
+            v := carrier of the action's leg
+            REQUIRE that resource on v. Increment count for (v.Owner, resource).
+            Reject counts exceeding the capacity of v.
+    REQUIRE Execution.Operations(vehicles) = Execution.Operations(packages).
+    Raise on any failure. A feasible master objective alone cannot pass this check.
+
+PROCEDURE Execution.Cost(c, routes)
+    RETURN the finite sum of route costs weighted by EtaK for vehicles and EtaR for packages.
+
+PROCEDURE Epochs.Run(c, solve, log)
+    # Final accounting after the loop in DynamicUpdate.pseudo.
+    served := distinct box IDs with a nonidle package route in the last applied plan
+    missing := eligible box IDs without any route in that plan
+    Unseen := number of eligible boxes released after the last decision epoch
+    Pending := count(missing) - Unseen
+    Regular := count of IDs in served with c.Orders[ID].Regular
+    Instant := count(served) - Regular
+    TotalGeneralizedCost := Execution.Cost(c, all vehicles and served packages in the plan)
+    Penalties := sum(c.EtaR * o.Penalty for o in c.Orders.Values if o.Id not in served)
+    Objective := TotalGeneralizedCost + Penalties. Reject nonfinite results.
+    Report missing boxes as after-last-epoch or pending separately from selected refusals.
+    For both groups include pickup window status at the horizon.
+    Report Applied, Failed, Limited, Unseen and Pending.
+    Report AR = Regular / eligible regular boxes, AS = Instant / eligible instant boxes and
+        SS/SR = Instant / Regular as percentages. Report Ps = count(served).
+    Report Objective, TotalGeneralizedCost, Penalties and AC = TotalGeneralizedCost / Ps.
+    Use N/A for every zero denominator. Do not accumulate earlier epoch objectives.
