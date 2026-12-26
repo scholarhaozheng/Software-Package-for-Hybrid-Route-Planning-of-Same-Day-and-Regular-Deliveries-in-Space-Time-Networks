@@ -23,7 +23,7 @@
       </a>
       <button disabled class="menu-toggle" aria-expanded="false" aria-controls="main-nav"><span class="menu-lines" aria-hidden="true"></span><span class="menu-label">Menu</span></button>
       <nav class="main-nav" id="main-nav" aria-label="Main navigation">
-        <a href="#system">System</a><a href="#method">Method</a><a href="#results">Results</a><a href="#resources">Resources</a>
+        <a href="#system">System</a><a href="#method">Method</a><a href="#examples">Routes</a><a href="#results">Results</a><a href="#resources">Resources</a>
         <a class="nav-github" href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks">GitHub repository</a>
       </nav>
     </div>
@@ -37,7 +37,7 @@
           <h1 id="hero-title">Coordinating trucks<br><em>&amp; delivery robots.</em></h1>
           <p class="paper-title">Integrated Routing of Trucks and Robots for Multimodal Urban Express Logistics</p>
           <p class="hero-description">Trucks link the distribution center and terminals. Robots collect and deliver packages within each service zone. Both fleets serve regular and instant orders.</p>
-          <div class="hero-actions"><a class="button button-accent" href="#method">Explore the method</a><a class="button button-outline" href="#resources">Get the code</a></div>
+          <div class="hero-actions"><a class="button button-accent" href="#method">Explore the method</a><a class="button button-outline" href="#examples">Explore the routes</a></div>
           <div class="authors"><p>Hao Zheng <span>·</span> Han Zheng <span>·</span> George Giannopoulos</p><a href="#citation">Transportation Research Record · Accepted</a></div>
         </div>
         <div class="journey-card">
@@ -134,10 +134,91 @@
       </div>
     </section>
 
+    <section class="section examples-section" id="examples" aria-labelledby="examples-title">
+      <div class="container">
+        <div class="section-heading split-heading">
+          <div><p class="eyebrow light">Interactive routes · Synthetic data</p><h2 id="examples-title">Route feasibility<br><em>and dynamic orders</em></h2></div>
+          <p>Trace a truck or robot route over time. In a separate illustration, see how a vehicle adjusts its route when two new orders arrive.</p>
+        </div>
+        <article class="example-feasibility">
+          <div class="example-description">
+            <span class="eyebrow light">Space-time route feasibility</span><h3>Follow a space-time route</h3>
+            <p>The vertical axis shows the stops. Sloping lines show travel between them. Horizontal lines mark time spent waiting, picking up or delivering an order.</p>
+            <p class="small-note">The truck and robot follow independent routes.</p>
+            <a class="text-link light-link" href="#routing-map">See the network map</a>
+          </div>
+          <div class="network-panel">
+            <div class="network-toolbar"><span class="figure-label">Route profile</span><div class="segmented" role="group" aria-label="Choose vehicle route"><button disabled data-vehicle="truck" aria-pressed="true">Truck</button><button disabled data-vehicle="robot" aria-pressed="false">Robot</button></div></div>
+            <svg class="space-time-chart" viewBox="0 0 600 275" role="img" aria-labelledby="network-title network-desc">
+              <title id="network-title">Truck route in space and time</title><desc id="network-desc">Wait at D, travel to A, pick up r1, travel to B, deliver r1 and return to D at time 10.</desc>
+              <g class="chart-grid"><path d="M70 50H540M70 130H540M70 210H540M70 50V210M164 50V210M258 50V210M352 50V210M446 50V210M540 50V210"/></g>
+              <g class="chart-axis"><text x="42" y="56" id="site-top">B</text><text x="42" y="136" id="site-middle">A</text><text x="42" y="216" id="site-bottom">D</text><text x="70" y="243">0</text><text x="164" y="243">2</text><text x="258" y="243">4</text><text x="352" y="243">6</text><text x="446" y="243">8</text><text x="540" y="243">10</text><text x="305" y="270" class="axis-title">Time units</text></g>
+              <g id="route-segments" fill="none" stroke-width="5" stroke-linecap="round"><path d="M70 210H117" stroke="#708590"/><path d="M117 210 211 130" stroke="#087b66"/><path d="M211 130H258" stroke="#ae6a16"/><path d="M258 130 399 50" stroke="#087b66"/><path d="M399 50H446" stroke="#ae6a16"/><path d="M446 50 540 210" stroke="#087b66"/></g>
+              <g id="route-points" fill="#fff" stroke="#102b36" stroke-width="2"><circle cx="70" cy="210" r="5"/><circle cx="117" cy="210" r="5"/><circle cx="211" cy="130" r="5"/><circle cx="258" cy="130" r="5"/><circle cx="399" cy="50" r="5"/><circle cx="446" cy="50" r="5"/><circle cx="540" cy="210" r="5"/></g>
+            </svg>
+            <div class="chart-legend"><span><i class="key travel"></i>Travel</span><span><i class="key service"></i>Service</span><span><i class="key waiting"></i>Waiting</span></div>
+            <div class="route-readout" aria-live="polite"><p id="vehicle-route"><strong>D · A · B · D</strong><span>Pickup at 3–4 · Delivery at 7–8</span></p><dl><div><dt>Route cost</dt><dd id="route-cost">9</dd></div><div><dt>Peak load / capacity</dt><dd id="route-load">1 / 2</dd></div></dl></div>
+            <p class="chart-caption">Synthetic routes · Integer time units · Costs include all selected arcs</p>
+          </div>
+        </article>
+
+        <article class="dynamic-example" aria-labelledby="dynamic-title">
+          <div class="dynamic-heading"><div><p class="eyebrow light">Dynamic order update</p><h3 id="dynamic-title">Replanning after new orders arrive</h3></div><a class="text-link light-link" href="#timeline">Compare timelines</a></div>
+          <div class="dynamic-explorer">
+            <div class="stage-nav" role="group" aria-label="Stages of the dynamic route illustration">
+              <button disabled data-stage="initial" aria-pressed="false"><span>t = 0</span>Initial plan</button>
+              <button disabled data-stage="update" aria-pressed="true"><span>t = 3</span>New orders</button>
+              <button disabled data-stage="complete" aria-pressed="false"><span>t = 10</span>Return complete</button>
+            </div>
+            <div class="stage-layout">
+              <div class="stage-summary" aria-live="polite"><p class="figure-label">Route at this stage</p><h4 id="stage-title">r2 accepted, r3 rejected</h4><p id="stage-copy">At time 3, the vehicle is at A with r1 onboard. Travel from D to A and pickup of r1 remain fixed. The vehicle can serve r2 but cannot meet the delivery deadline for r3.</p><dl class="stage-metrics"><div><dt id="stage-metric-label">Remaining travel cost</dt><dd id="stage-cost">4</dd></div><div><dt>Return time</dt><dd id="stage-return">10</dd></div><div><dt>Orders in plan</dt><dd id="stage-orders">2</dd></div></dl><p class="stage-footnote" id="stage-footnote">Orders r2 and r3 arrive at time 3. The vehicle must still deliver r1.</p></div>
+              <ol class="event-list" id="event-list" aria-label="Updated route intervals">
+                <li class="committed"><span>0–2</span><div><strong>D to A</strong><small>Travel · committed</small></div></li>
+                <li class="committed"><span>2–3</span><div><strong>Pick up r1 at A</strong><small>Service · committed</small></div></li>
+                <li><span>3–4</span><div><strong>A to C</strong><small>Travel</small></div></li>
+                <li><span>4–5</span><div><strong>Pick up r2 at C</strong><small>Service</small></div></li>
+                <li><span>5–6</span><div><strong>C to B</strong><small>Travel</small></div></li>
+                <li><span>6–7</span><div><strong>Deliver r1 at B</strong><small>Service</small></div></li>
+                <li><span>7–8</span><div><strong>Deliver r2 at B</strong><small>Service</small></div></li>
+                <li><span>8–10</span><div><strong>B to D</strong><small>Return</small></div></li>
+              </ol>
+            </div>
+            <div class="order-strip"><div><strong>r1 <span>A → B</span></strong><p id="order-r1">Onboard · deadline 9</p></div><div><strong>r2 <span>C → B</span></strong><p id="order-r2">Accepted · deadline 10</p></div><div><strong>r3 <span>D → C</span></strong><p id="order-r3">Rejected · deadline 4</p></div></div>
+          </div>
+          <details class="timeline-details" id="timeline"><summary>Compare the original and updated timelines</summary><figure><a href="./assets/dynamic-update.svg" data-figure data-title="Route before and after replanning"><picture><source media="(max-width: 600px)" srcset="./assets/dynamic-update-mobile.svg"><img src="./assets/dynamic-update.svg" width="1000" height="500" loading="lazy" alt="Before and after the dynamic update: two committed steps are preserved; r2 is added and the return moves from time 8 to time 10."></picture></a><figcaption>Travel costs 6 in both plans. At the update, the vehicle has already traveled the first leg at a cost of 2. The remaining travel costs 4. Two extra service operations move the return time from 8 to 10.</figcaption></figure></details>
+        </article>
+      </div>
+    </section>
+
     <section class="section results-section" id="results" aria-labelledby="results-title">
       <div class="container">
         <div class="section-heading split-heading"><div><p class="eyebrow">Paper experiments</p><h2 id="results-title">Six delivery<br><em>scenarios</em></h2></div><p>The paper reports results for a one-hour operating period on a 5,000-node network with one distribution center and ten terminals. All six scenarios use two trucks. The demand mix and number of robots per terminal vary.</p></div>
         <div class="result-summary"><div><strong>350</strong><span>orders served in Scenario 1</span></div><div><strong>100%</strong><span>instant and regular fulfillment in Scenario 1</span></div><div><strong>10</strong><span>terminals in each scenario</span></div></div>
+        <figure class="routing-map" id="routing-map" aria-labelledby="map-title">
+          <figcaption>
+            <p class="eyebrow">Figure 8 · Scenario 1</p>
+            <h3 id="map-title">Truck and robot routes</h3>
+            <p>Two trucks leave the distribution center (O) and serve ten terminals (A–J). Both routes pass through terminal E. The thinner lines trace the local routes of the robots assigned to each terminal.</p>
+            <dl class="truck-circuits">
+              <div><dt>LT 1</dt><dd>O – G – H – I – E – J – O</dd></div>
+              <div><dt>LT 2</dt><dd>O – A – B – C – D – E – F – O</dd></div>
+            </dl>
+            <ul class="map-key" aria-label="Order symbols">
+              <li><span aria-hidden="true">□</span>Delivery</li>
+              <li><span aria-hidden="true">△</span>Pickup</li>
+              <li><span aria-hidden="true">○</span>Instant delivery</li>
+            </ul>
+          </figcaption>
+          <div class="paper-figure">
+            <div class="figure-heading">
+              <span class="figure-label">Network map</span>
+              <a class="text-link" href="./assets/truck-robot-routing.png" data-figure data-title="Truck and robot routes in Scenario 1">Enlarge map</a>
+            </div>
+            <a href="./assets/truck-robot-routing.png" data-figure data-title="Truck and robot routes in Scenario 1" aria-label="Enlarge the Scenario 1 route map">
+              <img src="./assets/truck-robot-routing.png" width="4908" height="4839" loading="lazy" decoding="async" alt="Representative routing and order allocation in Scenario 1. Blue and green truck circuits link the depot and terminals. Each robot returns to its home terminal.">
+            </a>
+          </div>
+        </figure>
         <div class="results-grid">
           <div class="cost-panel">
             <div class="figure-heading"><h3>Average cost per served order</h3><span class="figure-label">Generalized cost, AC</span></div>
@@ -209,7 +290,7 @@
   <footer class="site-footer"><div class="container"><a class="brand footer-brand" href="#top">LT—ADR</a><p>Truck–robot coordination for urban express logistics.</p><div><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/READING_GUIDE.md">Reading guide</a><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks/blob/main/docs/COVERAGE.md">Implementation map</a><a href="https://github.com/scholarhaozheng/Software-Package-for-Hybrid-Route-Planning-of-Same-Day-and-Regular-Deliveries-in-Space-Time-Networks">GitHub</a></div></div></footer>
 
   <dialog id="figure-dialog" aria-labelledby="dialog-title">
-    <div class="dialog-toolbar"><h2 id="dialog-title">Paper figure</h2><div><button disabled type="button" id="zoom-figure">Zoom in</button><a id="open-figure" href="./assets/lt-adr-system.svg" target="_blank" rel="noopener noreferrer">Open SVG</a><button disabled type="button" id="close-figure" aria-label="Close figure">Close</button></div></div>
+    <div class="dialog-toolbar"><h2 id="dialog-title">Paper figure</h2><div><button disabled type="button" id="zoom-figure">Zoom in</button><a id="open-figure" href="./assets/lt-adr-system.svg" target="_blank" rel="noopener noreferrer">Open image</a><button disabled type="button" id="close-figure" aria-label="Close figure">Close</button></div></div>
     <div class="dialog-image-wrap" tabindex="0" role="region" aria-label="Enlarged figure"><img id="dialog-image" src="./assets/lt-adr-system.svg" alt="Enlarged paper figure"></div>
   </dialog>
   <p class="copy-status" role="status" aria-live="polite"></p>
